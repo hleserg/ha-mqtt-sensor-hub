@@ -46,3 +46,6 @@ matter-server/data/
 *.bak
 *.bak-*
 *.bak.*
+
+# --- ADB keys for tv_play.py ---
+.tv_adbkey*

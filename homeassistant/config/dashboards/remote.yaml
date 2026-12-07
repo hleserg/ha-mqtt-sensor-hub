@@ -104,6 +104,33 @@ views:
             icon: mdi:menu
             tap_action: { <<: *send, data: { command: MENU } }
 
+      - type: entities
+        title: Поиск на ТВ (диктуй микрофоном клавиатуры)
+        entities:
+          - entity: input_text.tv_search_query
+            name: Фильм, сериал или видео
+
+      - type: grid
+        columns: 3
+        square: false
+        cards:
+          - <<: *key
+            name: В Lampa
+            icon: mdi:movie-search
+            tap_action:
+              action: perform-action
+              perform_action: script.tv_play_lampa
+          - <<: *key
+            name: В YouTube
+            icon: mdi:youtube
+            tap_action:
+              action: perform-action
+              perform_action: script.tv_play_youtube
+          - <<: *key
+            name: Голос ТВ
+            icon: mdi:microphone
+            tap_action: { <<: *send, data: { command: SEARCH } }
+
   # packages/konditsioner.yaml. Флажок — память HA о кондее: поправить, если
   # кондей включали или выключали пультом. Нажатие «AC Power» сбивает флажок.
   - title: Кондиционер

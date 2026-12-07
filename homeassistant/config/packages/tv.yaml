@@ -19,6 +19,17 @@
 #   паузу, ничего не меняет — HA не за что зацепиться. Говорить «пауза на
 #   телевизоре», «продолжи на телевизоре».
 
+
+input_text:
+  tv_search_query:
+    name: Поиск на ТВ
+    icon: mdi:microphone
+    max: 120
+
+shell_command:
+  tv_play_lampa: "python3 /config/tools/tv_play.py --source lampa --kind {{ kind | default('auto') | urlencode }} --query-url {{ query | urlencode }}"
+  tv_play_youtube: "python3 /config/tools/tv_play.py --source youtube --query-url {{ query | urlencode }}"
+
 input_boolean:
   televizor:
     name: Телевизор горит
@@ -117,6 +128,57 @@ script:
               command: "{{ 'VOLUME_UP' if steps | int > 0 else 'VOLUME_DOWN' }}"
               num_repeats: "{{ [steps | int | abs * per_step, 15] | min }}"
               delay_secs: 0.15
+
+
+  tv_play_lampa:
+    alias: "ТВ: поставить в Lampa"
+    icon: mdi:movie-search
+    mode: single
+    fields:
+      query: { description: "Название фильма или сериала" }
+      kind: { description: "auto, movie или tv" }
+    variables:
+      q: "{{ (query | default('') | string).strip() or (states('input_text.tv_search_query') | string).strip() }}"
+    sequence:
+      - condition: template
+        value_template: "{{ q | length > 0 }}"
+      - if: "{{ is_state('input_boolean.televizor', 'off') }}"
+        then:
+          - action: script.tv_on
+          - delay: 2
+      - action: shell_command.tv_play_lampa
+        data:
+          query: "{{ q }}"
+          kind: "{{ kind | default('auto') }}"
+      - if: "{{ (query | default('') | string).strip() == '' }}"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: input_text.tv_search_query }
+            data: { value: "" }
+
+  tv_play_youtube:
+    alias: "ТВ: поставить в YouTube"
+    icon: mdi:youtube
+    mode: single
+    fields:
+      query: { description: "Название видео или запрос" }
+    variables:
+      q: "{{ (query | default('') | string).strip() or (states('input_text.tv_search_query') | string).strip() }}"
+    sequence:
+      - condition: template
+        value_template: "{{ q | length > 0 }}"
+      - if: "{{ is_state('input_boolean.televizor', 'off') }}"
+        then:
+          - action: script.tv_on
+          - delay: 2
+      - action: shell_command.tv_play_youtube
+        data:
+          query: "{{ q }}"
+      - if: "{{ (query | default('') | string).strip() == '' }}"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: input_text.tv_search_query }
+            data: { value: "" }
 
 automation:
   # Пульт стика: проснулся — CEC зажёг ТВ и HT, уснул — погасил
