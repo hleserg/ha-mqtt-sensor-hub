@@ -14,7 +14,7 @@ automation:
     alias: "VDS: SSH недоступен"
     triggers:
       - trigger: state
-        entity_id: binary_sensor.vds_ssh_dostupen
+        entity_id: binary_sensor.vds_ssh_available
         to: "off"
         for: "00:03:00"
     actions:
@@ -27,7 +27,7 @@ automation:
     alias: "VDS: SSH восстановился"
     triggers:
       - trigger: state
-        entity_id: binary_sensor.vds_ssh_dostupen
+        entity_id: binary_sensor.vds_ssh_available
         from: "off"
         to: "on"
     actions:

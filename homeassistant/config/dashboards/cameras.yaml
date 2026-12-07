@@ -20,8 +20,7 @@ views:
         cards:
           - type: horizontal-stack
             cards:
-              - &ptz
-                type: button
+              - type: button
                 entity: button.mjsxj05cm_ptz_up
                 name: Вверх
                 icon: mdi:arrow-up-bold
@@ -32,36 +31,40 @@ views:
                   target: {entity_id: button.mjsxj05cm_ptz_up}
           - type: horizontal-stack
             cards:
-              - <<: *ptz
+              - type: button
                 entity: button.mjsxj05cm_ptz_left
                 name: Влево
                 icon: mdi:arrow-left-bold
+                show_state: false
                 tap_action:
                   action: perform-action
                   perform_action: button.press
                   target: {entity_id: button.mjsxj05cm_ptz_left}
-              - <<: *ptz
+              - type: button
                 entity: button.mjsxj05cm_ptz_home
                 name: Центр
                 icon: mdi:image-filter-center-focus
+                show_state: false
                 tap_action:
                   action: perform-action
                   perform_action: button.press
                   target: {entity_id: button.mjsxj05cm_ptz_home}
-              - <<: *ptz
+              - type: button
                 entity: button.mjsxj05cm_ptz_right
                 name: Вправо
                 icon: mdi:arrow-right-bold
+                show_state: false
                 tap_action:
                   action: perform-action
                   perform_action: button.press
                   target: {entity_id: button.mjsxj05cm_ptz_right}
           - type: horizontal-stack
             cards:
-              - <<: *ptz
+              - type: button
                 entity: button.mjsxj05cm_ptz_down
                 name: Вниз
                 icon: mdi:arrow-down-bold
+                show_state: false
                 tap_action:
                   action: perform-action
                   perform_action: button.press

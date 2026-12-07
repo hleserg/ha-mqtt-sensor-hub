@@ -25,7 +25,7 @@ homeassistant:
 # VictoriaMetrics be added later as just another subscriber, with no change to
 # any publisher. See ARCHITECTURE.md.
 recorder:
-  purge_keep_days: 400
+  purge_keep_days: 90
   commit_interval: 5
   include:
     domains:
@@ -33,9 +33,13 @@ recorder:
       - binary_sensor
       - weather
   exclude:
+    event_types:
+      - meshcore_raw_event
+      - meshcore_disconnected
     entity_globs:
       - sensor.*_data_age          # derived every second, recomputable
-      - sensor.iot_*_uptime
+      - sensor.mqtt_round_trip_*
+      - sensor.keenetic_gateway_*_speed
       # The MeshCore integration creates one diagnostic binary_sensor per
       # contact in the node's address book -- 168 of them on this mesh, all
       # permanently unavailable because the coordinator does not carry the
@@ -44,16 +48,27 @@ recorder:
       # DECISIONS.md D-002.
       - binary_sensor.meshcore_*_contact
       # Mirror freshness: last_seen moves on every integration poll and age is
-      # recomputed every minute. Both are recomputable; the history that
-      # matters is binary_sensor.meshcore_mirror_stale, which is kept.
+      # recomputed every minute. Both are recomputable.
       - sensor.meshcore_mirror_last_seen
       - sensor.meshcore_mirror_age
     entities:
       # Same measurement timestamp as sensor.outdoor_last_update, which is
       # already recorded -- keeping both would store one fact twice.
       - sensor.weather_state_computed_at
-      - sensor.date
-      - sensor.time
+      - sensor.mqtt_broker_uptime
+      - sensor.server_socket_voltage
+      - sensor.server_socket_current
+      - sensor.server_socket_current_consumption
+      - sensor.doctor_last_update
+      - sensor.bigpc_last_update
+      - sensor.mac_mini_last_update
+      - sensor.betapi_last_update
+      - sensor.mc_server_last_update
+      - sensor.lisenok_napriazhenie_batarei
+      - binary_sensor.lisenok_zariazhaetsia
+      - sensor.lisenok_zariad
+      - binary_sensor.meshcore_mirror_stale
+      - sensor.cooker_pmc_0526wifi_temperature
 
 # Long-term statistics (5-minute and hourly rollups, kept forever for sensors
 # with state_class) come from default_config and need no configuration.

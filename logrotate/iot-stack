@@ -1,0 +1,22 @@
+/home/sergey/iot-stack/mosquitto/log/mosquitto.log {
+    weekly
+    rotate 4
+    maxsize 20M
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}
+
+/home/sergey/iot-stack-backup.log
+/home/sergey/iot-stack-z2m-watchdog.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    su sergey sergey
+    create 0644 sergey sergey
+}
