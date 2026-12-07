@@ -625,7 +625,7 @@ automation:
         data:
           title: "{{ name }}"
           message: "{{ now().strftime('%d.%m %H:%M') }}"
-      - if: "{{ urgent or now().hour >= 8 }}"
+      - if: "{{ urgent or is_state('input_boolean.quiet_mode', 'off') }}"
         then:
           - action: media_player.play_media
             target:
@@ -667,7 +667,7 @@ automation:
         data:
           title: "{{ text }}"
           message: "{{ now().strftime('%d.%m %H:%M') }}"
-      - if: "{{ power or now().hour >= 8 }}"
+      - if: "{{ power or is_state('input_boolean.quiet_mode', 'off') }}"
         then:
           - action: media_player.play_media
             target:

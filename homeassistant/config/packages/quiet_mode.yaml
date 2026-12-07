@@ -1,0 +1,112 @@
+# =============================================================================
+#  Единый «Тихий режим» (quiet_mode)
+#  Контроллер поз на камерах + синхронизация: BigPC :8771 (faces/quiet_mode.py).
+#  Лимиты YouTube и игр (youtube_limit.yaml, games_limit.yaml, bigpc_bedtime.yaml)
+#  к тихому режиму НЕ привязаны и работают по своему жёсткому расписанию.
+# =============================================================================
+
+input_boolean:
+  quiet_mode:
+    name: "Тихий режим"
+    icon: mdi:weather-night
+  quiet_mode_auto:
+    name: "Тихий режим — авто по расписанию"
+    icon: mdi:clock-check-outline
+
+input_datetime:
+  quiet_mode_start:
+    name: "Тихий режим — начало"
+    has_date: false
+    has_time: true
+    icon: mdi:bed-clock
+
+input_text:
+  quiet_mode_status:
+    name: "Тихий режим — статус"
+    max: 255
+    icon: mdi:information-outline
+
+input_button:
+  quiet_mode_postpone_30:
+    name: "Тихий режим: +30 мин"
+    icon: mdi:clock-plus-outline
+  quiet_mode_postpone_60:
+    name: "Тихий режим: +1 час"
+    icon: mdi:clock-plus
+
+rest_command:
+  mara_quiet_postpone:
+    url: "http://192.168.1.10:8771/quiet/postpone"
+    method: POST
+    content_type: "application/json"
+    payload: '{"minutes": {{ minutes | default(30) | int }}, "reason": "кнопка HA"}'
+
+automation:
+  - id: quiet_mode_lights_off_on_enter
+    alias: "Тихий режим: выключить свет при входе"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.quiet_mode
+        from: "off"
+        to: "on"
+    variables:
+      guarded:
+        binary_sensor.0xa4c138d08ca6bc12_presence: [light.kuhnya_lyustra_1, light.kukhnia_lampochki_nad_stenoi]
+        binary_sensor.0xa4c138869ecdc59b_presence: [light.svet_v_vannoi]
+        binary_sensor.0xa4c138e91ed0ad14_occupancy: [light.prihozhaya, light.svet_v_koridore]
+    actions:
+      - action: script.ves_svet_vykl
+        data:
+          keep: >
+            {%- set ns = namespace(keep=['light.lisenok_nochnik', 'light.ifeel_ifs_ci004_indicator_light']) -%}
+            {%- for sensor, lights in guarded.items() if is_state(sensor, 'on') -%}
+              {%- set ns.keep = ns.keep + lights -%}
+            {%- endfor -%}
+            {{ ns.keep }}
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.komnata_svet_vruchnuyu }
+
+  - id: quiet_mode_wake_on_yandex_alarm
+    alias: "Тихий режим: выключить при будильнике Алисы"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id:
+          - calendar.yandex_station_ff98f029d7407353fb617159_calendar
+          - calendar.yandex_station_lg0000000000001122190000a5c43d60_calendar
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.quiet_mode
+        state: "on"
+    actions:
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.quiet_mode }
+      - action: input_text.set_value
+        target: { entity_id: input_text.quiet_mode_status }
+        data: { value: "снят (будильник Алисы)" }
+
+  - id: quiet_mode_postpone_30_btn
+    alias: "Тихий режим: кнопка +30 мин"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_button.quiet_mode_postpone_30
+    conditions:
+      - "{{ trigger.from_state is not none and trigger.to_state.state not in ['unknown', 'unavailable'] }}"
+    actions:
+      - action: rest_command.mara_quiet_postpone
+        data: { minutes: 30 }
+
+  - id: quiet_mode_postpone_60_btn
+    alias: "Тихий режим: кнопка +1 час"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_button.quiet_mode_postpone_60
+    conditions:
+      - "{{ trigger.from_state is not none and trigger.to_state.state not in ['unknown', 'unavailable'] }}"
+    actions:
+      - action: rest_command.mara_quiet_postpone
+        data: { minutes: 60 }

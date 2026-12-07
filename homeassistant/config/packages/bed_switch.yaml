@@ -77,6 +77,8 @@ automation:
                 continue_on_error: true
               - action: light.turn_on       # лисёнок не в сети — HA пропустит сам
                 target: { entity_id: light.lisenok_nochnik }
+              - action: input_boolean.turn_on
+                target: { entity_id: input_boolean.quiet_mode }
               # монитор — последним: Ctrl+W из bedtime его будит, скрипт укладывается в ~7 с
               - delay: 10
               - action: button.press

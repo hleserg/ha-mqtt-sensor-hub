@@ -90,7 +90,7 @@ views:
               action: perform-action
               perform_action: remote.turn_on
               target: { entity_id: remote.tv_pristavka_mi_tv_stick }
-              data: { activity: com.google.android.youtube.tv }
+              data: { activity: https://www.youtube.com }
           - <<: *key
             name: Lampa
             icon: mdi:movie-open
@@ -98,7 +98,7 @@ views:
               action: perform-action
               perform_action: remote.turn_on
               target: { entity_id: remote.tv_pristavka_mi_tv_stick }
-              data: { activity: top.rootu.lampa }
+              data: { activity: lampa://top.rootu.lampa }
           - <<: *key
             name: Меню
             icon: mdi:menu
@@ -127,11 +127,25 @@ views:
         title: Лимит YouTube (bigpc)
         entities:
           - input_boolean.youtube_limit
+          - input_datetime.youtube_bedtime
+          - input_boolean.youtube_bedtime
           - binary_sensor.bigpc_youtube
           - sensor.youtube_segodnia
           - counter.youtube_streak
           - counter.youtube_cycle
           - timer.youtube_break
+
+      - type: entities
+        title: Лимит игр (bigpc)
+        entities:
+          - input_boolean.games_limit
+          - input_datetime.games_bedtime
+          - binary_sensor.bigpc_game
+          - sensor.bigpc_game_running
+          - sensor.igry_segodnia
+          - binary_sensor.games_bedtime_active
+          - entity: button.bigpc_agent_games_close
+            name: Закрыть игры сейчас
 
       # Медиаклавиши Windows через HASS.Agent: действуют на то, что играет на
       # bigpc (браузер, плеер). Суффикс _2 — от переустановки агента; старые
@@ -193,6 +207,16 @@ views:
             features: [{ type: light-brightness }]
           - type: tile
             entity: input_boolean.svetomuzyka
+
+      - type: entities
+        title: Тихий режим
+        entities:
+          - input_boolean.quiet_mode
+          - input_boolean.quiet_mode_auto
+          - input_datetime.quiet_mode_start
+          - input_text.quiet_mode_status
+          - input_button.quiet_mode_postpone_30
+          - input_button.quiet_mode_postpone_60
 
       - type: entities
         title: Состояние bigpc

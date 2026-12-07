@@ -88,6 +88,75 @@ def ups(now):
     return {"ac_ok": int(s["ac_ok"]), "battery_voltage": s["volt"], "battery_pct": s["pct"]}
 
 
+_GAME_LIB_MARKERS = (
+    "\\steamapps\\common\\",
+    "\\epic games\\",
+    "\\ea games\\",
+    "\\xboxgames\\",
+    "\\vkplay\\",
+    "\\riot games\\",
+    ":\\games\\",
+)
+_GAME_SKIP_DIRS = {
+    "steamvr", "steamworks shared", "mixedrealityvrdriver",
+    "wallpaper_engine", "lossless scaling", "launcher",
+    "epic online services", "directxredist", "riot client", "vanguard",
+}
+_GAME_SKIP_EXE_PARTS = (
+    "unins", "crash", "redist", "vc_redist", "vcredist", "dxsetup",
+    "helper", "report", "update", "webhelper", "cef", "setup", "install",
+    "awesomium", "overlay", "launcher", "easyanticheat", "eac_", "battleye",
+    "beservice", "steamerror", "bspzip", "hammer", "hlmv", "studiomdl",
+    "gmad", "vpk", "vtex", "vbsp", "vrad", "vvis", "captioncompiler",
+    "shadercompile", "splitskybox", "elementviewer", "mksheet", "demoinfo",
+    "vtf2tga", "hlfaceposer", "gmpublish", "dmxconvert", "dmxedit",
+)
+
+
+def classify_game(name, exe, cmdline):
+    """Return game display name for a Windows process, or None."""
+    nl = (name or "").lower()
+    if nl in ("javaw.exe", "java.exe"):
+        cmd = " ".join(cmdline or ()).lower()
+        return "Minecraft" if "minecraft" in cmd else None
+    if nl == "minecraft.windows.exe":
+        return "Minecraft"
+    if nl in ("robloxplayerbeta.exe", "robloxplayer.exe"):
+        return "Roblox"
+    if not exe:
+        return None
+    el = exe.lower().replace("/", "\\")
+    for marker in _GAME_LIB_MARKERS:
+        idx = el.find(marker)
+        if idx == -1:
+            continue
+        rest = exe[idx + len(marker):].replace("/", "\\")
+        game_dir = rest.split("\\", 1)[0]
+        gdl = game_dir.lower()
+        if not game_dir or gdl in _GAME_SKIP_DIRS or gdl.startswith(("proton", "steamlinuxruntime")):
+            return None
+        if any(part in nl for part in _GAME_SKIP_EXE_PARTS):
+            return None
+        return game_dir
+    return None
+
+
+def running_games():
+    """Comma-separated running games on Windows, or 'none'."""
+    if os.name != "nt":
+        return None
+    found = set()
+    for proc in psutil.process_iter(["name", "exe", "cmdline"]):
+        try:
+            info = proc.info
+            g = classify_game(info.get("name"), info.get("exe"), info.get("cmdline"))
+            if g:
+                found.add(g)
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+    return ", ".join(sorted(found)) if found else "none"
+
+
 def collect():
     du = psutil.disk_usage(DISK)
     m = {
@@ -102,6 +171,8 @@ def collect():
     m.update(temps())
     m.update(ups(time.time()))
     m.update(nvidia())
+    if os.name == "nt":
+        m["game_running"] = running_games()
     return {k: v for k, v in m.items() if v is not None}
 
 
@@ -117,6 +188,14 @@ def selftest():
     UPS_STATE = "/nonexistent"
     assert ups(time.time()) == {}
     m = collect()
+    assert classify_game("javaw.exe", "C:\\Java\\javaw.exe", ["-XX:HeapDumpPath=minecraft.exe"]) == "Minecraft"
+    assert classify_game("java.exe", "C:\\Java\\java.exe", ["-jar", "mcp-bsl-context.jar"]) is None
+    assert classify_game("gmod.exe", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\GarrysMod\\gmod.exe", []) == "GarrysMod"
+    assert classify_game("vrserver.exe", "C:\\Program Files (x86)\\Steam\\steamapps\\common\\SteamVR\\bin\\win64\\vrserver.exe", []) is None
+    assert classify_game("Botanicula.exe", "C:\\Program Files\\Epic Games\\Botanicula\\Botanicula.exe", []) == "Botanicula"
+    assert classify_game("EpicGamesLauncher.exe", "C:\\Program Files (x86)\\Epic Games\\Launcher\\EpicGamesLauncher.exe", []) is None
+    assert classify_game("RobloxPlayerBeta.exe", "C:\\Roblox\\RobloxPlayerBeta.exe", []) == "Roblox"
+    assert classify_game("steam.exe", "C:\\Program Files (x86)\\Steam\\steam.exe", []) is None
     assert {"cpu_used_pct", "disk_used_pct", "ram_used_pct"} <= m.keys(), m
     print(BASE, json.dumps(m))
     print("selftest ok")
@@ -143,16 +222,33 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     c.connect_async(HOST, PORT, keepalive=60)
     c.loop_start()
+    last_game = None
     try:
         while True:
             if not c.is_connected():  # ждём связи, а не целый интервал
                 time.sleep(1)
                 continue
-            for k, v in collect().items():
+            metrics = collect()
+            for k, v in metrics.items():
                 c.publish(f"{BASE}/{k}", str(v), retain=True)
+            if "game_running" in metrics:
+                last_game = metrics["game_running"]
             c.publish(BASE + "/last_update",
                       datetime.now(timezone.utc).isoformat(timespec="seconds"), retain=True)
-            time.sleep(INTERVAL)
+            if os.name == "nt":
+                # Быстрый опрос игр (5 с): публикуем сразу при изменении, не ждём 30 с
+                elapsed = 0
+                while elapsed < INTERVAL:
+                    step = min(5, INTERVAL - elapsed)
+                    time.sleep(step)
+                    elapsed += step
+                    if c.is_connected():
+                        g = running_games()
+                        if g != last_game:
+                            last_game = g
+                            c.publish(f"{BASE}/game_running", g, retain=True)
+            else:
+                time.sleep(INTERVAL)
     finally:  # штатная остановка: LWT не сработает, offline пишем сами
         c.publish(BASE + "/status", "offline", qos=1, retain=True).wait_for_publish(5)
         c.disconnect()

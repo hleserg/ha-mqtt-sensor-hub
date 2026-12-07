@@ -1,0 +1,158 @@
+# =============================================================================
+#  Лимит игр на bigpc (отбой по времени)
+# =============================================================================
+#  Работает, пока включён input_boolean.games_limit.
+#  Время закрытия задаётся на пульте через input_datetime.games_bedtime.
+#  Каждый день в 07:00 время сбрасывается на 23:00 по умолчанию.
+#  Предупреждения за 15 и 5 минут и голосовые оповещения «пора спать»
+#  вынесены в packages/bigpc_bedtime.yaml (общие с YouTube — чтобы при
+#  одинаковом времени станции говорили одну общую фразу).
+#  По наступлению времени (до 07:00; корректно работает и для времени после
+#  полуночи, например 00:15) HA жмёт кнопку HASS.Agent games_close
+#  (тело — tools/games-close.ps1): Minecraft закрывается мягко (сохраняя мир,
+#  без force-kill), остальные игры — мягко с добивкой через 4 с.
+#  При повторных попытках запуска — ретрай каждые 20 с и троттлинг голоса.
+# =============================================================================
+
+input_boolean:
+  games_limit:
+    name: Лимит игр
+    icon: mdi:gamepad-variant
+
+input_datetime:
+  games_bedtime:
+    name: Игры — закрыть в
+    has_date: false
+    has_time: true
+    icon: mdi:clock-alert-outline
+
+mqtt:
+  sensor:
+    - name: запущенная игра
+      unique_id: bigpc_game_running
+      default_entity_id: sensor.bigpc_game_running
+      state_topic: own/bigpc/game_running
+      availability_topic: own/bigpc/status
+      payload_available: online
+      payload_not_available: offline
+      icon: mdi:gamepad-variant-outline
+      device:
+        identifiers:
+          - own_bigpc
+
+template:
+  - binary_sensor:
+      - name: bigpc игра
+        unique_id: bigpc_game_running_binary
+        default_entity_id: binary_sensor.bigpc_game
+        icon: mdi:gamepad-variant
+        state: >
+          {% set g = states('sensor.bigpc_game_running') %}
+          {% set w = 'sensor.bigpc_agent_activewindow' %}
+          {% set wt = (states(w) or '') | lower %}
+          {% set wp = (state_attr(w, 'processName') or '') | lower %}
+          {{ (g not in ['none', 'unknown', 'unavailable', ''])
+             or ('minecraft' in wt)
+             or (wp in ['gmod', 'gmod_win64', 'botanicula', 'chuchel',
+                        'robloxplayerbeta', 'robloxplayer', 'minecraft.windows',
+                        'bg3', 'bg3_dx11', 'witcher3', 'civilizationvi',
+                        'civilizationvi_dx12', 'b1-win64-shipping', 'hlvr',
+                        'heavyrain', 'hl2', 'cs2', 'dota2']) }}
+
+      - name: Игры — пора спать
+        unique_id: games_bedtime_active
+        default_entity_id: binary_sensor.games_bedtime_active
+        icon: mdi:sleep
+        state: >
+          {% set wake = 420 %}
+          {% set now_m = now().hour * 60 + now().minute %}
+          {% set t = states('input_datetime.games_bedtime') %}
+          {% if t in ['unknown', 'unavailable', ''] %}
+            false
+          {% else %}
+            {% set parts = t.split(':') %}
+            {% set bed_m = parts[0] | int * 60 + parts[1] | int %}
+            {% if bed_m >= wake %}
+              {{ now_m >= bed_m or now_m < wake }}
+            {% else %}
+              {{ now_m >= bed_m and now_m < wake }}
+            {% endif %}
+          {% endif %}
+
+sensor:
+  - platform: history_stats
+    name: Игры сегодня
+    unique_id: bigpc_games_today
+    entity_id: binary_sensor.bigpc_game
+    state: "on"
+    type: time
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+
+automation:
+  - id: games_limit_enforce
+    alias: Игры — закрыть, пора спать
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.bigpc_game
+        to: "on"
+        id: game_opened
+      - trigger: state
+        entity_id: binary_sensor.games_bedtime_active
+        to: "on"
+        id: bedtime_started
+      - trigger: state
+        entity_id: input_boolean.games_limit
+        to: "on"
+        id: limit_enabled
+      # Retry: a game may take a moment to exit or restart right away.
+      - trigger: time_pattern
+        seconds: "/20"
+        id: retry
+    conditions:
+      - condition: state
+        entity_id: input_boolean.games_limit
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.games_bedtime_active
+        state: "on"
+      - condition: state
+        entity_id: binary_sensor.bigpc_game
+        state: "on"
+    actions:
+      - action: button.press
+        target:
+          entity_id: button.bigpc_agent_games_close
+      # Always speak on bedtime start / re-enable; on fresh game re-open if >30 s
+      # since last phrase; on 20 s retries at most once per 2 min (same as YouTube).
+      - if: >-
+          {% set last = state_attr('script.bigpc_bedtime_say', 'last_triggered')
+                        or as_datetime('2000-01-01T00:00:00+00:00') %}
+          {% set age = (now() - last).total_seconds() %}
+          {{ trigger.id in ['bedtime_started', 'limit_enabled']
+             or (trigger.id == 'game_opened' and age > 30)
+             or age > 120 }}
+        then:
+          - action: script.turn_on
+            target:
+              entity_id: script.bigpc_bedtime_say
+            data:
+              variables:
+                source: games
+                trigger_id: "{{ trigger.id }}"
+      - delay: 5
+
+  - id: games_limit_daily_reset
+    alias: Игры — сброс времени на 23:00
+    mode: single
+    triggers:
+      - trigger: time
+        at: "07:00:00"
+    actions:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.games_bedtime
+        data:
+          time: "23:00:00"

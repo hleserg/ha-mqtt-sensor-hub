@@ -23,7 +23,7 @@ template:
         not_from: unavailable   # переподключение платы — не касание
     conditions:
       - "{{ trigger.to_state.attributes.event_type == 'active' }}"
-      - "{{ now().hour >= 6 and is_state('light.lisenok_nochnik', 'on') }}"
+      - "{{ is_state('input_boolean.quiet_mode', 'off') and is_state('light.lisenok_nochnik', 'on') }}"
     event:
       - name: "Лисёнок: радуется"
         unique_id: fox_happy_day
@@ -42,7 +42,7 @@ automation:
         from: "off"
         to: "on"
     conditions:
-      - "{{ now().hour < 6 and is_state('light.lisenok_nochnik', 'on') }}"
+      - "{{ is_state('input_boolean.quiet_mode', 'on') and is_state('light.lisenok_nochnik', 'on') }}"
     variables:
       # Прихожую сюда не добавлять: её ведёт свой датчик движения (hall_presence_v1).
       # Ванная теперь на обычных лампах через выключатель — в фиолетовый путь не входит.

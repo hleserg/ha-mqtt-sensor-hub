@@ -8,18 +8,37 @@
 #  Правила работают, пока включён input_boolean.youtube_limit:
 #  - 45 мин подряд → перерыв 15 мин. «Подряд» обнуляют 15 мин без YouTube.
 #  - 2 ч за цикл → перерыв 1 ч. Цикл обнуляет 1 ч без YouTube.
-#  - 00:00–07:00 — нельзя.
+#  - Отбой по времени: задаётся на пульте через input_datetime.youtube_bedtime
+#    (по умолчанию 23:00, сброс каждый день в 07:00; корректно работает и для
+#    времени после полуночи, например 00:15). По наступлению времени (при
+#    включённом лимите) автоматически включается input_boolean.youtube_bedtime
+#    («YouTube — пора спать»), а в 07:00 выключается. Этот выключатель также
+#    можно включать и выключать вручную на пульте независимо от расписания.
+#  - Предупреждения за 15 и 5 минут и голосовые оповещения «пора спать»
+#    вынесены в packages/bigpc_bedtime.yaml (общие с играми — чтобы при
+#    одинаковом времени станции говорили одну общую фразу).
 #  Минуты считаются раз в минуту по состоянию в этот момент.
-#  В перерыв HA жмёт кнопку HASS.Agent yt_close (тело — tools/yt-close.ps1):
-#  тот сам проверяет, что впереди браузер с YouTube, жмёт Ctrl+W и показывает
-#  окно с причиной, а станции говорят, сколько осталось (ночью — «пора спать»),
-#  не чаще раза в 2 мин. Выключил выключатель — счётчики и перерыв сбрасываются.
+#  В перерыв или когда включён «пора спать» HA жмёт кнопку HASS.Agent yt_close
+#  (тело — tools/yt-close.ps1): тот сам проверяет, что впереди браузер с
+#  YouTube, жмёт Ctrl+W и показывает окно с причиной, а станции говорят,
+#  сколько осталось (при «пора спать» — «пора спать»), не чаще раза в 2 мин.
+#  Выключил лимит — счётчики, перерыв и «пора спать» сбрасываются.
 # =============================================================================
 
 input_boolean:
   youtube_limit:
     name: Лимит YouTube
     icon: mdi:youtube
+  youtube_bedtime:
+    name: YouTube — пора спать
+    icon: mdi:sleep
+
+input_datetime:
+  youtube_bedtime:
+    name: YouTube — закрыть в
+    has_date: false
+    has_time: true
+    icon: mdi:clock-alert-outline
 
 counter:
   youtube_streak:
@@ -48,6 +67,26 @@ template:
           {{ 'YouTube' in states(w)
              and (state_attr(w, 'processName') or '') | lower
                  in ['chrome', 'msedge', 'firefox', 'browser', 'opera'] }}
+
+      - name: YouTube — расписание сна
+        unique_id: youtube_bedtime_active
+        default_entity_id: binary_sensor.youtube_bedtime_active
+        icon: mdi:sleep
+        state: >
+          {% set wake = 420 %}
+          {% set now_m = now().hour * 60 + now().minute %}
+          {% set t = states('input_datetime.youtube_bedtime') %}
+          {% if t in ['unknown', 'unavailable', ''] %}
+            false
+          {% else %}
+            {% set parts = t.split(':') %}
+            {% set bed_m = parts[0] | int * 60 + parts[1] | int %}
+            {% if bed_m >= wake %}
+              {{ now_m >= bed_m or now_m < wake }}
+            {% else %}
+              {{ now_m >= bed_m and now_m < wake }}
+            {% endif %}
+          {% endif %}
 
 sensor:
   - platform: history_stats
@@ -118,6 +157,47 @@ automation:
                 target:
                   entity_id: counter.youtube_streak
 
+  - id: youtube_bedtime_sync
+    alias: YouTube — синхронизация «пора спать» по времени
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.youtube_bedtime_active
+        from: "off"
+        to: "on"
+        id: entered
+      - trigger: state
+        entity_id: binary_sensor.youtube_bedtime_active
+        from: "on"
+        to: "off"
+        id: exited
+      - trigger: state
+        entity_id: input_boolean.youtube_limit
+        to: "on"
+        id: limit_enabled
+    actions:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ trigger.id in ['entered', 'limit_enabled'] }}"
+              - condition: state
+                entity_id: input_boolean.youtube_limit
+                state: "on"
+              - condition: state
+                entity_id: binary_sensor.youtube_bedtime_active
+                state: "on"
+            sequence:
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.youtube_bedtime
+          - conditions:
+              - condition: template
+                value_template: "{{ trigger.id == 'exited' }}"
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.youtube_bedtime
+
   - id: youtube_limit_enforce
     alias: YouTube — закрыть вкладку в перерыв
     mode: single
@@ -125,34 +205,71 @@ automation:
       - trigger: state
         entity_id: binary_sensor.bigpc_youtube
         to: "on"
+        id: yt_opened
+      - trigger: state
+        entity_id: input_boolean.youtube_bedtime
+        to: "on"
+        id: bedtime_started
+      - trigger: state
+        entity_id: input_boolean.youtube_limit
+        to: "on"
+        id: limit_enabled
       # Retry: the tab may survive Ctrl+W, or the break may start while
       # YouTube is already in front.
       - trigger: time_pattern
         seconds: "/20"
+        id: retry
     conditions:
-      - condition: state
-        entity_id: input_boolean.youtube_limit
-        state: "on"
       - condition: state
         entity_id: binary_sensor.bigpc_youtube
         state: "on"
       - condition: or
         conditions:
           - condition: state
-            entity_id: timer.youtube_break
-            state: active
-          - condition: time
-            before: "07:00:00"
+            entity_id: input_boolean.youtube_bedtime
+            state: "on"
+          - condition: and
+            conditions:
+              - condition: state
+                entity_id: input_boolean.youtube_limit
+                state: "on"
+              - condition: state
+                entity_id: timer.youtube_break
+                state: active
     actions:
       - action: button.press
         target:
           entity_id: button.bigpc_agent_yt_close
-      # The retry fires every 20 s; one phrase per 2 min is enough.
-      - if: >-
-          {{ now() - (state_attr('script.youtube_limit_say', 'last_triggered')
-                      or as_datetime('2000-01-01T00:00:00+00:00')) > timedelta(minutes=2) }}
+      - if:
+          - condition: state
+            entity_id: input_boolean.youtube_bedtime
+            state: "on"
         then:
-          - action: script.youtube_limit_say
+          - if: >-
+              {% set last = state_attr('script.bigpc_bedtime_say', 'last_triggered')
+                            or as_datetime('2000-01-01T00:00:00+00:00') %}
+              {% set age = (now() - last).total_seconds() %}
+              {{ trigger.id in ['bedtime_started', 'limit_enabled']
+                 or (trigger.id == 'yt_opened' and age > 30)
+                 or age > 120 }}
+            then:
+              - action: script.turn_on
+                target:
+                  entity_id: script.bigpc_bedtime_say
+                data:
+                  variables:
+                    source: youtube
+                    trigger_id: "{{ trigger.id }}"
+        else:
+          - if: >-
+              {% set last = state_attr('script.youtube_limit_say', 'last_triggered')
+                            or as_datetime('2000-01-01T00:00:00+00:00') %}
+              {% set age = (now() - last).total_seconds() %}
+              {{ trigger.id == 'limit_enabled'
+                 or (trigger.id == 'yt_opened' and age > 30)
+                 or age > 120 }}
+            then:
+              - action: script.youtube_limit_say
       - delay: 5
 
   - id: youtube_limit_off
@@ -168,13 +285,32 @@ automation:
       - action: counter.reset
         target:
           entity_id: [counter.youtube_streak, counter.youtube_cycle, counter.youtube_idle]
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.youtube_bedtime
+
+  - id: youtube_limit_daily_reset
+    alias: YouTube — сброс времени на 23:00
+    mode: single
+    triggers:
+      - trigger: time
+        at: "07:00:00"
+    actions:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.youtube_bedtime
+        data:
+          time: "23:00:00"
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.youtube_bedtime
 
 script:
   youtube_limit_say:
     alias: YouTube — сказать, почему закрыт
     mode: single
     variables:
-      night: "{{ now().hour < 7 }}"
+      night: "{{ is_state('input_boolean.youtube_bedtime', 'on') }}"
       left: >-
         {% set f = state_attr('timer.youtube_break', 'finishes_at') %}
         {{ ((as_datetime(f) - now()).total_seconds() / 60) | round(0, 'ceil') | int

@@ -1,0 +1,181 @@
+# =============================================================================
+#  Общие голосовые оповещения об отбое на bigpc (игры и YouTube)
+# =============================================================================
+#  Объединяет предупреждения за 15 и 5 минут до отбоя и сообщения «пора спать»
+#  из packages/games_limit.yaml и packages/youtube_limit.yaml, чтобы при
+#  совпадающем времени или одновременном срабатывании станции говорили одну
+#  общую фразу вместо наложения двух объявлений.
+# =============================================================================
+
+automation:
+  - id: bigpc_bedtime_warn
+    alias: bigpc — предупреждение о сне (игры и YouTube)
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/1"
+    actions:
+      - variables:
+          now_m: "{{ now().hour * 60 + now().minute }}"
+          games_on: >-
+            {{ is_state('input_boolean.games_limit', 'on')
+               and is_state('binary_sensor.games_bedtime_active', 'off') }}
+          yt_on: >-
+            {{ is_state('input_boolean.youtube_limit', 'on')
+               and is_state('input_boolean.youtube_bedtime', 'off')
+               and is_state('binary_sensor.youtube_bedtime_active', 'off') }}
+          games_mins: >-
+            {% set t = states('input_datetime.games_bedtime') %}
+            {% if games_on and t not in ['unknown', 'unavailable', ''] %}
+              {% set p = t.split(':') %}
+              {{ ((p[0] | int * 60 + p[1] | int) - (now_m | int)) % 1440 }}
+            {% else %}
+              -1
+            {% endif %}
+          yt_mins: >-
+            {% set t = states('input_datetime.youtube_bedtime') %}
+            {% if yt_on and t not in ['unknown', 'unavailable', ''] %}
+              {% set p = t.split(':') %}
+              {{ ((p[0] | int * 60 + p[1] | int) - (now_m | int)) % 1440 }}
+            {% else %}
+              -1
+            {% endif %}
+          games_due: "{{ games_mins | int in [15, 5] }}"
+          yt_due: "{{ yt_mins | int in [15, 5] }}"
+          game_active: "{{ is_state('binary_sensor.bigpc_game', 'on') }}"
+          yt_active: "{{ is_state('binary_sensor.bigpc_youtube', 'on') }}"
+          same_time: "{{ games_due and yt_due and (games_mins | int == yt_mins | int) }}"
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ same_time and (game_active or yt_active) }}"
+            sequence:
+              - action: script.bigpc_bedtime_warn_say
+                data:
+                  mode: both
+                  minutes: "{{ games_mins | int }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ games_due and yt_due and game_active and yt_active }}"
+            sequence:
+              - action: script.bigpc_bedtime_warn_say
+                data:
+                  mode: both_split
+                  games_minutes: "{{ games_mins | int }}"
+                  yt_minutes: "{{ yt_mins | int }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ games_due and game_active }}"
+            sequence:
+              - action: script.bigpc_bedtime_warn_say
+                data:
+                  mode: games
+                  minutes: "{{ games_mins | int }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ yt_due and yt_active }}"
+            sequence:
+              - action: script.bigpc_bedtime_warn_say
+                data:
+                  mode: youtube
+                  minutes: "{{ yt_mins | int }}"
+
+script:
+  bigpc_bedtime_warn_say:
+    alias: bigpc — предупредить о скором закрытии
+    mode: single
+    max_exceeded: silent
+    fields:
+      mode:
+        description: Режим сообщения (both, both_split, games, youtube)
+        example: both
+      minutes:
+        description: Сколько минут осталось
+        example: 15
+      games_minutes:
+        description: Сколько минут до закрытия игр (для both_split)
+        example: 5
+      yt_minutes:
+        description: Сколько минут до закрытия YouTube (для both_split)
+        example: 15
+    variables:
+      n: "{{ minutes | default(0) | int(0) }}"
+      gn: "{{ games_minutes | default(0) | int(0) }}"
+      yn: "{{ yt_minutes | default(0) | int(0) }}"
+      text: >-
+        {%- macro unit(v) -%}
+          {{ 'минута' if v % 10 == 1 and v % 100 != 11
+             else 'минуты' if v % 10 in [2, 3, 4] and v % 100 not in [12, 13, 14]
+             else 'минут' }}
+        {%- endmacro -%}
+        {% if mode == 'both' -%}
+          Скоро игры и ютуб закроются, потому что пора спать. Осталось {{ n }} {{ unit(n) }}.
+        {%- elif mode == 'both_split' -%}
+          Скоро игры и ютуб закроются, потому что пора спать. До закрытия игр {{ gn }} {{ unit(gn) }}, ютуба — {{ yn }} {{ unit(yn) }}.
+        {%- elif mode == 'games' -%}
+          Скоро игры закроются, потому что пора спать. Осталось {{ n }} {{ unit(n) }}.
+        {%- else -%}
+          Скоро ютуб закроется, потому что пора спать. Осталось {{ n }} {{ unit(n) }}.
+        {%- endif %}
+    sequence:
+      - action: media_player.play_media
+        target:
+          entity_id:
+            - media_player.yandex_station_ff98f029d7407353fb617159
+            - media_player.yandex_station_lg0000000000001122190000a5c43d60
+        data:
+          media_content_type: text
+          media_content_id: "{{ text | trim }}"
+
+  bigpc_bedtime_say:
+    alias: bigpc — сказать, что пора спать
+    mode: single
+    max_exceeded: silent
+    fields:
+      source:
+        description: Источник срабатывания (games или youtube)
+        example: games
+      trigger_id:
+        description: Идентификатор триггера
+        example: bedtime_started
+    variables:
+      tid: "{{ trigger_id | default('') }}"
+      games_blocked: >-
+        {{ is_state('input_boolean.games_limit', 'on')
+           and is_state('binary_sensor.games_bedtime_active', 'on') }}
+      yt_blocked: >-
+        {{ is_state('input_boolean.youtube_bedtime', 'on')
+           or (tid == 'bedtime_started'
+               and is_state('input_boolean.youtube_limit', 'on')
+               and is_state('binary_sensor.youtube_bedtime_active', 'on')) }}
+      gt: "{{ states('input_datetime.games_bedtime') }}"
+      yt: "{{ states('input_datetime.youtube_bedtime') }}"
+      same_time: "{{ gt == yt and gt not in ['unknown', 'unavailable', ''] }}"
+      closing_both: >-
+        {{ is_state('binary_sensor.bigpc_game', 'on')
+           and is_state('binary_sensor.bigpc_youtube', 'on')
+           and games_blocked
+           and yt_blocked }}
+      both_blocked: "{{ games_blocked and yt_blocked and (same_time or closing_both) }}"
+      text: >-
+        {% if closing_both %}
+          Закрываю игры и ютуб. Уже слишком поздно, пора спать.
+        {% elif both_blocked and source == 'games' %}
+          Закрываю игры. Уже слишком поздно для игр и ютуба, пора спать.
+        {% elif both_blocked and source == 'youtube' %}
+          Закрываю ютуб. Уже слишком поздно для игр и ютуба, пора спать.
+        {% elif source == 'games' %}
+          Закрываю игры. Уже слишком поздно для игр, пора спать.
+        {% else %}
+          Закрываю ютуб. Уже слишком поздно для ютуба, пора спать.
+        {% endif %}
+    sequence:
+      - action: media_player.play_media
+        target:
+          entity_id:
+            - media_player.yandex_station_ff98f029d7407353fb617159
+            - media_player.yandex_station_lg0000000000001122190000a5c43d60
+        data:
+          media_content_type: text
+          media_content_id: "{{ text | trim }}"
+      - delay: 6
