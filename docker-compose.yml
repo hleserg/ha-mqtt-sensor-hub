@@ -49,7 +49,7 @@ services:
     # amd64 manifest (verified — same sha256), but ghcr's blob CDN delivers
     # ~70 KB/s to this connection against ~650 KB/s from Docker Hub. A 625 MiB
     # image is 2.5 hours one way and 16 minutes the other.
-    image: homeassistant/home-assistant:stable
+    image: homeassistant/home-assistant:2026.9.4
     container_name: iot-homeassistant
     restart: unless-stopped
     stop_grace_period: 30s
@@ -148,7 +148,7 @@ services:
   # `--bluetooth-adapter` НЕ задаём: сопряжение делается с телефона через
   # HA Companion, сервер получает уже готовые учётные данные фабрики.
   matter-server:
-    image: ghcr.io/home-assistant-libs/python-matter-server:stable
+    image: ghcr.io/home-assistant-libs/python-matter-server:8.1.0
     # CMD образа повторён явно: без него docker подставит свой, а нам нужен
     # ещё --primary-interface — иначе сервер пишет "Using None as primary
     # interface" и link-local адреса для Matter берутся наугад.
