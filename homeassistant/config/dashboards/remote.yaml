@@ -271,6 +271,17 @@ views:
           - sensor.mara_announcer_last
 
       - type: entities
+        title: Свет и утро
+        entities:
+          - input_boolean.tsirkadnoe_osveshchenie
+          - sensor.tsirkadnaia_faza
+          - sensor.tsirkadnyi_kelvin
+          - sensor.tsirkadnaia_iarkost
+          - input_boolean.utrennii_stsenarii_avto
+          - input_boolean.utrennii_golos_mary
+          - input_button.zapustit_utrennii_stsenarii
+
+      - type: entities
         title: Состояние bigpc
         entities:
           - binary_sensor.bigpc_online

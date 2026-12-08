@@ -67,8 +67,20 @@ automation:
           - action: input_boolean.turn_off
             target: { entity_id: input_boolean.komnata_svet_vruchnuyu }
         else:
-          - action: light.turn_on
-            target: { entity_id: light.piratskaya_lyustra }
+          - if: >-
+              {{ is_state('input_boolean.tsirkadnoe_osveshchenie', 'on')
+                 and is_number(states('sensor.tsirkadnyi_kelvin'))
+                 and is_number(states('sensor.tsirkadnaia_iarkost')) }}
+            then:
+              - action: light.turn_on
+                target: { entity_id: light.piratskaia_liustra_gruppa }
+                data:
+                  color_temp_kelvin: "{{ states('sensor.tsirkadnyi_kelvin') | int }}"
+                  brightness_pct: "{{ states('sensor.tsirkadnaia_iarkost') | int }}"
+                  transition: 2
+            else:
+              - action: light.turn_on
+                target: { entity_id: light.piratskaya_lyustra }
 
   - id: komnata_svet_vruchnuyu
     alias: "Комната — свет поменяли руками, автомат ждёт ухода"
@@ -83,8 +95,14 @@ automation:
         state: "on"
       - "{{ trigger.from_state.state not in ['unavailable', 'unknown']
             and trigger.to_state.state not in ['unavailable', 'unknown'] }}"
-      # не своё: автомат присутствия не срабатывал последние 15 с
+      # не своё: автомат присутствия, циркадный шаг и утро не срабатывали
       - "{{ now() - (state_attr('automation.komnata_po_prisutstviiu', 'last_triggered')
+            or as_datetime('1970-01-01T00:00:00+00:00')) > timedelta(seconds=15) }}"
+      - "{{ not is_state('script.tsirkadnyi_svet_primenit', 'on') }}"
+      - "{{ now() - (state_attr('script.tsirkadnyi_svet_primenit', 'last_triggered')
+            or as_datetime('1970-01-01T00:00:00+00:00')) > timedelta(seconds=15) }}"
+      - "{{ not is_state('script.utrennii_stsenarii', 'on') }}"
+      - "{{ now() - (state_attr('script.utrennii_stsenarii', 'last_triggered')
             or as_datetime('1970-01-01T00:00:00+00:00')) > timedelta(seconds=15) }}"
     actions:
       - action: input_boolean.turn_on

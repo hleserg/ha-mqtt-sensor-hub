@@ -1,0 +1,344 @@
+# =============================================================================
+#  Циркадное (адаптивное) освещение и мягкий «Утренний» сценарий
+# =============================================================================
+#  1. sensor.tsirkadnyi_kelvin / sensor.tsirkadnaia_iarkost / sensor.tsirkadnaia_faza
+#     считают плавную дневную кривую от 2200 K / 25% ночью до 4500 K / 100% днём
+#     и обратно к тёплому вечеру.
+#  2. script.tsirkadnyi_svet_primenit каждые 10 мин (и при включении тумблера)
+#     подстраивает только горящие лампы в режиме color_temp в комнате и на кухне,
+#     не трогая ручной цвет/режим, светомузыку, тихий режим и «Дома пусто».
+#  3. script.utrennii_stsenarii мягко зажигает торшер (2000 K / 8% -> 3200 K / 65%
+#     за ~75 с), гасит ночник лисёнка и приветствует через script.dom_skazat.
+# =============================================================================
+
+input_boolean:
+  tsirkadnoe_osveshchenie:
+    name: "Циркадное освещение"
+    icon: mdi:theme-light-dark
+  utrennii_stsenarii_avto:
+    name: "Утренний сценарий: авто при пробуждении"
+    icon: mdi:weather-sunset-up
+  utrennii_golos_mary:
+    name: "Утреннее приветствие голосом Мары"
+    icon: mdi:bullhorn-outline
+
+input_button:
+  zapustit_utrennii_stsenarii:
+    name: "Запустить «Утренний» сейчас"
+    icon: mdi:white-balance-sunny
+
+template:
+  - sensor:
+      - default_entity_id: sensor.tsirkadnyi_kelvin
+        unique_id: tsirkadnyi_kelvin
+        name: "Циркадный свет — температура"
+        unit_of_measurement: K
+        icon: mdi:thermometer-lines
+        state: >-
+          {%- set pts = [(0, 2200, 25), (360, 2300, 25), (510, 4000, 85), (600, 4500, 100),
+                         (990, 4300, 95), (1170, 3200, 75), (1290, 2600, 50),
+                         (1380, 2200, 25), (1440, 2200, 25)] -%}
+          {%- set m = now().hour * 60 + now().minute -%}
+          {%- set ns = namespace(val=2200) -%}
+          {%- for i in range(pts | length - 1) -%}
+            {%- set x0, k0, b0 = pts[i] -%}
+            {%- set x1, k1, b1 = pts[i + 1] -%}
+            {%- if x0 <= m <= x1 -%}
+              {%- set t = (m - x0) / (x1 - x0) -%}
+              {%- set ns.val = k0 + (k1 - k0) * t -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {%- set k = ((ns.val / 50) | round(0) | int) * 50 -%}
+          {{ [2000, [6500, k] | min] | max }}
+
+      - default_entity_id: sensor.tsirkadnaia_iarkost
+        unique_id: tsirkadnaia_iarkost
+        name: "Циркадный свет — яркость"
+        unit_of_measurement: "%"
+        icon: mdi:brightness-6
+        state: >-
+          {%- set pts = [(0, 2200, 25), (360, 2300, 25), (510, 4000, 85), (600, 4500, 100),
+                         (990, 4300, 95), (1170, 3200, 75), (1290, 2600, 50),
+                         (1380, 2200, 25), (1440, 2200, 25)] -%}
+          {%- set m = now().hour * 60 + now().minute -%}
+          {%- set ns = namespace(val=25) -%}
+          {%- for i in range(pts | length - 1) -%}
+            {%- set x0, k0, b0 = pts[i] -%}
+            {%- set x1, k1, b1 = pts[i + 1] -%}
+            {%- if x0 <= m <= x1 -%}
+              {%- set t = (m - x0) / (x1 - x0) -%}
+              {%- set ns.val = b0 + (b1 - b0) * t -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ [10, [100, ns.val | round(0) | int] | min] | max }}
+
+      - default_entity_id: sensor.tsirkadnaia_faza
+        unique_id: tsirkadnaia_faza
+        name: "Циркадный свет — фаза"
+        icon: mdi:sun-clock-outline
+        state: >-
+          {% set h = now().hour %}
+          {% if 6 <= h < 10 %}Утро
+          {% elif 10 <= h < 17 %}День
+          {% elif 17 <= h < 21 %}Вечер
+          {% elif 21 <= h < 23 %}Перед сном
+          {% else %}Ночь{% endif %}
+
+script:
+  tsirkadnyi_svet_primenit:
+    alias: "Циркадный свет — применить к горящим"
+    mode: single
+    max_exceeded: silent
+    fields:
+      transition:
+        description: Плавность перехода в секундах
+        default: 6
+    variables:
+      kelvin: "{{ states('sensor.tsirkadnyi_kelvin') | int(3000) }}"
+      bri: "{{ states('sensor.tsirkadnaia_iarkost') | int(70) }}"
+      tr: "{{ transition | default(6) | int(6) }}"
+      room_ok: "{{ is_state('input_boolean.komnata_svet_vruchnuyu', 'off') }}"
+      kitchen_ok: "{{ is_state('input_boolean.kuhnya_svet_vruchnuyu', 'off') }}"
+      pirate_ct_lit: >-
+        {% set ns = namespace(items=[]) %}
+        {% for l in ['light.piratskaya_lyustra_1', 'light.piratskaya_lyustra_2',
+                     'light.piratskaya_lyustra_3', 'light.piratskaya_lyustra_4'] %}
+          {% if is_state(l, 'on') and state_attr(l, 'color_mode') == 'color_temp' %}
+            {% set ns.items = ns.items + [l] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.items }}
+      pirate_all_ct: "{{ room_ok and (pirate_ct_lit | count == 4) }}"
+      room_singles: >-
+        {% if not room_ok %}
+          {{ [] }}
+        {% else %}
+          {% set ns = namespace(items=[] if pirate_all_ct else pirate_ct_lit) %}
+          {% for l in ['light.torsher', 'light.malenkaia_lampochka'] %}
+            {% if is_state(l, 'on') and state_attr(l, 'color_mode') == 'color_temp' %}
+              {% set ns.items = ns.items + [l] %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.items }}
+        {% endif %}
+      kitchen_lit: >-
+        {{ kitchen_ok
+           and is_state('light.kuhnya_lyustra_1', 'on')
+           and state_attr('light.kuhnya_lyustra_1', 'color_mode') == 'color_temp' }}
+    sequence:
+      - condition: template
+        value_template: >-
+          {{ is_state('input_boolean.tsirkadnoe_osveshchenie', 'on')
+             and is_state('input_boolean.quiet_mode', 'off')
+             and is_state('input_boolean.svetomuzyka', 'off')
+             and is_state('input_boolean.doma_pusto', 'off')
+             and not is_state('script.utrennii_stsenarii', 'on')
+             and is_number(states('sensor.tsirkadnyi_kelvin'))
+             and is_number(states('sensor.tsirkadnaia_iarkost')) }}
+      - if: "{{ pirate_all_ct }}"
+        then:
+          - action: light.turn_on
+            continue_on_error: true
+            target: { entity_id: light.piratskaia_liustra_gruppa }
+            data:
+              color_temp_kelvin: "{{ kelvin }}"
+              brightness_pct: "{{ bri }}"
+              transition: "{{ tr }}"
+      - if: "{{ room_singles | count > 0 }}"
+        then:
+          - action: light.turn_on
+            continue_on_error: true
+            target: { entity_id: "{{ room_singles }}" }
+            data:
+              color_temp_kelvin: "{{ kelvin }}"
+              brightness_pct: "{{ bri }}"
+              transition: "{{ tr }}"
+      - if: "{{ kitchen_lit }}"
+        then:
+          - action: light.turn_on
+            continue_on_error: true
+            target: { entity_id: light.kuhnya_lyustra_1 }
+            data:
+              color_temp_kelvin: "{{ kelvin }}"
+              brightness_pct: "{{ bri }}"
+              transition: "{{ tr }}"
+
+  utrennii_stsenarii:
+    alias: "Утренний сценарий"
+    mode: single
+    max_exceeded: silent
+    fields:
+      skip_voice:
+        description: Не озвучивать утреннее приветствие
+        default: false
+      dry_run:
+        description: Пробный запуск без включения света и звука (dry_run в Мару)
+        default: false
+    variables:
+      is_dry: "{{ dry_run | default(false) | bool(false) }}"
+      no_voice: "{{ skip_voice | default(false) | bool(false) }}"
+      room_dark: >-
+        {{ not is_number(states('sensor.0xa4c138850d54de9f_illuminance'))
+           or (states('sensor.0xa4c138850d54de9f_illuminance') | float(0) < 250) }}
+      can_light: >-
+        {{ not is_dry
+           and room_dark
+           and is_state('input_boolean.svetomuzyka', 'off')
+           and is_state('input_boolean.doma_pusto', 'off') }}
+      greeting: >-
+        {%- macro deg(v) -%}
+          {%- set n = (v | round(0) | int) | abs -%}
+          {{ 'градус' if n % 10 == 1 and n % 100 != 11
+             else 'градуса' if n % 10 in [2, 3, 4] and n % 100 not in [12, 13, 14]
+             else 'градусов' }}
+        {%- endmacro -%}
+        {%- set t_room = states('sensor.0xa4c138850d54de9f_temperature') -%}
+        {%- set t_out = states('sensor.outdoor_temperature') -%}
+        Доброе утро.
+        {%- if is_number(t_room) -%}
+          {%- set tr = t_room | float | round(0) | int -%}
+          {{ ' В комнате ' ~ tr ~ ' ' ~ deg(tr) ~ '.' }}
+        {%- endif -%}
+        {%- if is_number(t_out) -%}
+          {%- set to = t_out | float | round(0) | int -%}
+          {{ ' На улице ' ~ to ~ ' ' ~ deg(to) ~ '.' }}
+        {%- endif -%}
+    sequence:
+      - if: "{{ not is_dry }}"
+        then:
+          - if: "{{ is_state('input_boolean.quiet_mode', 'on') }}"
+            then:
+              - action: input_boolean.turn_off
+                target: { entity_id: input_boolean.quiet_mode }
+          - if: "{{ is_state('light.lisenok_nochnik', 'on') }}"
+            then:
+              - action: light.turn_off
+                continue_on_error: true
+                target: { entity_id: light.lisenok_nochnik }
+      - if: "{{ can_light }}"
+        then:
+          - action: light.turn_on
+            continue_on_error: true
+            target: { entity_id: light.torsher }
+            data:
+              color_temp_kelvin: 2000
+              brightness_pct: 8
+              transition: 3
+      - if: "{{ is_state('input_boolean.utrennii_golos_mary', 'on') and not no_voice }}"
+        then:
+          - if: "{{ not is_dry }}"
+            then:
+              - delay: 8
+          - action: script.dom_skazat
+            data:
+              text: "{{ greeting | trim }}"
+              urgent: false
+              room: room
+              source: morning
+              notify_title: "Доброе утро"
+              dry_run: "{{ is_dry }}"
+      - if: "{{ can_light }}"
+        then:
+          - delay: 17
+          - if: >-
+              {{ is_state('light.torsher', 'on')
+                 and is_state('input_boolean.quiet_mode', 'off')
+                 and is_state('input_boolean.svetomuzyka', 'off') }}
+            then:
+              - action: light.turn_on
+                continue_on_error: true
+                target: { entity_id: light.torsher }
+                data:
+                  color_temp_kelvin: 2300
+                  brightness_pct: 22
+                  transition: 20
+              - delay: 25
+              - if: >-
+                  {{ is_state('light.torsher', 'on')
+                     and is_state('input_boolean.quiet_mode', 'off')
+                     and is_state('input_boolean.svetomuzyka', 'off') }}
+                then:
+                  - action: light.turn_on
+                    continue_on_error: true
+                    target: { entity_id: light.torsher }
+                    data:
+                      color_temp_kelvin: 2700
+                      brightness_pct: 45
+                      transition: 20
+                  - delay: 25
+                  - if: >-
+                      {{ is_state('light.torsher', 'on')
+                         and is_state('input_boolean.quiet_mode', 'off')
+                         and is_state('input_boolean.svetomuzyka', 'off') }}
+                    then:
+                      - action: light.turn_on
+                        continue_on_error: true
+                        target: { entity_id: light.torsher }
+                        data:
+                          color_temp_kelvin: 3200
+                          brightness_pct: 65
+                          transition: 20
+
+automation:
+  - id: tsirkadnyi_svet_obnovlenie
+    alias: "Циркадный свет: обновление каждые 10 мин"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: time_pattern
+        minutes: "/10"
+      - trigger: state
+        entity_id: input_boolean.tsirkadnoe_osveshchenie
+        from: "off"
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.tsirkadnoe_osveshchenie
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.quiet_mode
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.svetomuzyka
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.doma_pusto
+        state: "off"
+      - "{{ not is_state('script.utrennii_stsenarii', 'on') }}"
+    actions:
+      - action: script.tsirkadnyi_svet_primenit
+        data:
+          transition: 6
+
+  - id: utrennii_avto_pri_vykhode_iz_tikhogo
+    alias: "Утренний сценарий: авто при пробуждении"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.quiet_mode
+        from: "on"
+        to: "off"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.utrennii_stsenarii_avto
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.doma_pusto
+        state: "off"
+      - condition: time
+        after: "06:00:00"
+        before: "11:30:00"
+      - "{{ this.attributes.last_triggered is none or as_local(this.attributes.last_triggered).date() != now().date() }}"
+    actions:
+      - action: script.utrennii_stsenarii
+
+  - id: utrennii_knopka_zapusk
+    alias: "Утренний сценарий: кнопка запуска"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_button.zapustit_utrennii_stsenarii
+    conditions:
+      - "{{ trigger.from_state is not none and trigger.to_state.state not in ['unknown', 'unavailable'] }}"
+    actions:
+      - action: script.utrennii_stsenarii
