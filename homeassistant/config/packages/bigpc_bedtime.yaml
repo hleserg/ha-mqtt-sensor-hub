@@ -122,14 +122,13 @@ script:
           Скоро ютуб закроется, потому что пора спать. Осталось {{ n }} {{ unit(n) }}.
         {%- endif %}
     sequence:
-      - action: media_player.play_media
-        target:
-          entity_id:
-            - media_player.yandex_station_ff98f029d7407353fb617159
-            - media_player.yandex_station_lg0000000000001122190000a5c43d60
+      - action: script.dom_skazat
         data:
-          media_content_type: text
-          media_content_id: "{{ text | trim }}"
+          text: "{{ text | trim }}"
+          urgent: true
+          room: auto
+          source: bedtime
+          notify_title: "Пора спать"
 
   bigpc_bedtime_say:
     alias: bigpc — сказать, что пора спать
@@ -174,12 +173,11 @@ script:
           Закрываю ютуб. Уже слишком поздно для ютуба, пора спать.
         {% endif %}
     sequence:
-      - action: media_player.play_media
-        target:
-          entity_id:
-            - media_player.yandex_station_ff98f029d7407353fb617159
-            - media_player.yandex_station_lg0000000000001122190000a5c43d60
+      - action: script.dom_skazat
         data:
-          media_content_type: text
-          media_content_id: "{{ text | trim }}"
+          text: "{{ text | trim }}"
+          urgent: true
+          room: auto
+          source: bedtime
+          notify_title: "Пора спать"
       - delay: 6

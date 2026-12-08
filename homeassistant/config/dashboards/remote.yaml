@@ -260,6 +260,17 @@ views:
           - input_boolean.doma_pusto_auto
 
       - type: entities
+        title: Голос и диктор
+        entities:
+          - input_boolean.mara_voice_announcer
+          - input_boolean.voice_room_routing
+          - sensor.dom_golos_marshrut
+          - binary_sensor.mara_say_ready
+          - binary_sensor.mara_announcer_online
+          - binary_sensor.mara_voice_online
+          - sensor.mara_announcer_last
+
+      - type: entities
         title: Состояние bigpc
         entities:
           - binary_sensor.bigpc_online

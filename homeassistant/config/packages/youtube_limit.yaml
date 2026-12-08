@@ -331,11 +331,10 @@ script:
         {% else %}Закрываю ютуб: сейчас перерыв. До конца перерыва {{ left }} {{ unit }}.
         {% endif %}
     sequence:
-      - action: media_player.play_media
-        target:
-          entity_id:
-            - media_player.yandex_station_ff98f029d7407353fb617159
-            - media_player.yandex_station_lg0000000000001122190000a5c43d60
+      - action: script.dom_skazat
         data:
-          media_content_type: text
-          media_content_id: "{{ text | trim }}"
+          text: "{{ text | trim }}"
+          urgent: "{{ night }}"
+          room: auto
+          source: youtube_limit
+          notify_title: "YouTube"

@@ -1,0 +1,187 @@
+# =============================================================================
+#  Адресный голос и Мара как главный диктор дома
+# =============================================================================
+#  Единая точка озвучки: script.dom_skazat.
+#  В комнате говорит Мара (VoxCPM2 на bigpc :8770 через mac-mini ~/mask/ha_announcer.py),
+#  при её неготовности или выключенном тумблере — Яндекс Станция Мини (ff98...).
+#  На кухне говорит Яндекс Станция Лайт (lg00...).
+#  Если дома пусто — молчит вслух и шлёт уведомление на телефон Серёги.
+#  Если включён тихий режим — молчит для несрочных объявлений.
+# =============================================================================
+
+homeassistant:
+  customize:
+    binary_sensor.mara_voice_online:
+      friendly_name: "Голос Мары (VoxCPM2)"
+      icon: mdi:waveform
+
+input_boolean:
+  mara_voice_announcer:
+    name: "Мара — главный диктор дома"
+    icon: mdi:drama-masks
+  voice_room_routing:
+    name: "Адресный голос по комнатам"
+    icon: mdi:home-sound-in-outline
+
+mqtt:
+  binary_sensor:
+    - default_entity_id: binary_sensor.mara_announcer_online
+      unique_id: mara_announcer_online
+      name: "Диктор Мары (Mac Mini)"
+      state_topic: "own/mara_say/status"
+      payload_on: "online"
+      payload_off: "offline"
+      device_class: connectivity
+  sensor:
+    - default_entity_id: sensor.mara_announcer_last
+      unique_id: mara_announcer_last
+      name: "Последняя фраза диктора Мары"
+      state_topic: "own/mara_say/last"
+      value_template: "{{ value_json.status | default('unknown') }}"
+      json_attributes_topic: "own/mara_say/last"
+      icon: mdi:message-text-clock-outline
+
+rest:
+  - resource: http://192.168.1.10:8770/health
+    scan_interval: 30
+    timeout: 5
+    binary_sensor:
+      - name: mara_voice_online
+        unique_id: mara_voice_online
+        device_class: connectivity
+        value_template: "{{ value_json.ok | default(false) == true }}"
+        availability: "{{ value_json is defined and 'ok' in value_json }}"
+
+template:
+  - binary_sensor:
+      - default_entity_id: binary_sensor.mara_say_ready
+        unique_id: mara_say_ready
+        name: "Мара готова объявлять"
+        device_class: connectivity
+        state: >-
+          {{ is_state('binary_sensor.mara_announcer_online', 'on')
+             and is_state('binary_sensor.mara_voice_online', 'on') }}
+
+  - sensor:
+      - default_entity_id: sensor.dom_golos_marshrut
+        unique_id: dom_golos_marshrut
+        name: "Куда сейчас пойдёт голос"
+        icon: mdi:bullhorn-variant-outline
+        state: >-
+          {% if is_state('input_boolean.doma_pusto', 'on') %}
+            Тихо (дома пусто → телефон)
+          {% elif is_state('input_boolean.quiet_mode', 'on') %}
+            Тихо (тихий режим, только срочные)
+          {% else %}
+            {% set use_mara = is_state('input_boolean.mara_voice_announcer', 'on')
+                              and is_state('binary_sensor.mara_say_ready', 'on') %}
+            {% set room_label = 'Мара' if use_mara else 'Алиса Мини (резерв)' %}
+            {% set in_room = is_state('binary_sensor.0xa4c138850d54de9f_presence', 'on')
+                             or states('sensor.mara_who_present') not in ['никого', 'unknown', 'unavailable', ''] %}
+            {% set in_kitchen = is_state('binary_sensor.0xa4c138d08ca6bc12_presence', 'on') %}
+            {% set routing = is_state('input_boolean.voice_room_routing', 'on') %}
+            {% if not routing or (not in_room and not in_kitchen) %}
+              Везде ({{ room_label }} + Алиса Лайт)
+            {% elif in_room and in_kitchen %}
+              Комната ({{ room_label }}) + Кухня (Алиса Лайт)
+            {% elif in_room %}
+              Комната ({{ room_label }})
+            {% else %}
+              Кухня (Алиса Лайт)
+            {% endif %}
+          {% endif %}
+
+script:
+  dom_skazat:
+    alias: "Дом — сказать объявление"
+    mode: queued
+    max: 10
+    fields:
+      text:
+        description: Текст объявления
+        required: true
+      urgent:
+        description: Срочное объявление (звучит и в тихий режим)
+        default: false
+      room:
+        description: Куда говорить (auto | room | kitchen | all)
+        default: auto
+      source:
+        description: Источник объявления для журнала
+        default: ha
+      notify_title:
+        description: Заголовок push-уведомления, когда дома пусто
+        default: Умный дом
+      dry_run:
+        description: Пробный прогон MQTT без звука и push
+        default: false
+    variables:
+      msg: "{{ text | default('') | trim }}"
+      is_urgent: "{{ urgent | default(false) | bool(false) }}"
+      is_dry: "{{ dry_run | default(false) | bool(false) }}"
+      req_room: "{{ room | default('auto') }}"
+      away: "{{ is_state('input_boolean.doma_pusto', 'on') }}"
+      quiet: "{{ is_state('input_boolean.quiet_mode', 'on') }}"
+      use_mara: >-
+        {{ is_state('input_boolean.mara_voice_announcer', 'on')
+           and is_state('binary_sensor.mara_say_ready', 'on') }}
+      routing_on: "{{ is_state('input_boolean.voice_room_routing', 'on') }}"
+      in_room: >-
+        {{ is_state('binary_sensor.0xa4c138850d54de9f_presence', 'on')
+           or states('sensor.mara_who_present') not in ['никого', 'unknown', 'unavailable', ''] }}
+      in_kitchen: "{{ is_state('binary_sensor.0xa4c138d08ca6bc12_presence', 'on') }}"
+      speak_room: >-
+        {{ req_room in ['room', 'all']
+           or (req_room == 'auto'
+               and (not routing_on or in_room or (not in_room and not in_kitchen))) }}
+      speak_kitchen: >-
+        {{ req_room in ['kitchen', 'all']
+           or (req_room == 'auto'
+               and (not routing_on or in_kitchen or (not in_room and not in_kitchen))) }}
+    sequence:
+      - condition: template
+        value_template: "{{ msg != '' }}"
+      - choose:
+          - conditions:
+              - "{{ away }}"
+            sequence:
+              - if: "{{ not is_dry and (is_urgent or not quiet) }}"
+                then:
+                  - action: notify.mobile_app_beta_mobile
+                    continue_on_error: true
+                    data:
+                      title: "{{ notify_title | default('Умный дом') }}"
+                      message: "{{ msg }}"
+          - conditions:
+              - "{{ quiet and not is_urgent }}"
+            sequence: []
+        default:
+          - if: "{{ speak_room }}"
+            then:
+              - if: "{{ use_mara }}"
+                then:
+                  - action: mqtt.publish
+                    data:
+                      topic: ha/mara/say
+                      qos: 1
+                      retain: false
+                      payload: "{{ {'text': msg, 'urgent': is_urgent, 'source': source | default('ha'), 'dry_run': is_dry, 'ts': now().timestamp() | int} | to_json }}"
+                else:
+                  - if: "{{ not is_dry }}"
+                    then:
+                      - action: media_player.play_media
+                        continue_on_error: true
+                        target:
+                          entity_id: media_player.yandex_station_ff98f029d7407353fb617159
+                        data:
+                          media_content_type: text
+                          media_content_id: "{{ msg }}"
+          - if: "{{ speak_kitchen and not is_dry }}"
+            then:
+              - action: media_player.play_media
+                continue_on_error: true
+                target:
+                  entity_id: media_player.yandex_station_lg0000000000001122190000a5c43d60
+                data:
+                  media_content_type: text
+                  media_content_id: "{{ msg }}"

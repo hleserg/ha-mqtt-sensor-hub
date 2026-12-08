@@ -591,7 +591,7 @@ template:
 # (00–08) молчит, кроме пропажи света и перегрева; уведомление в HA — всегда.
 automation:
   - id: hosts_alert_speak
-    alias: "Компы: алерт голосом Алисы"
+    alias: "Компы: алерт голосом"
     mode: queued
     triggers:
       - trigger: state
@@ -625,21 +625,18 @@ automation:
         data:
           title: "{{ name }}"
           message: "{{ now().strftime('%d.%m %H:%M') }}"
-      - if: "{{ urgent or is_state('input_boolean.quiet_mode', 'off') }}"
-        then:
-          - action: media_player.play_media
-            target:
-              entity_id:
-                - media_player.yandex_station_ff98f029d7407353fb617159
-                - media_player.yandex_station_lg0000000000001122190000a5c43d60
-            data:
-              media_content_type: text
-              media_content_id: "Внимание. {{ text }}"
+      - action: script.dom_skazat
+        data:
+          text: "Внимание. {{ text }}"
+          urgent: "{{ urgent }}"
+          room: auto
+          source: hosts
+          notify_title: "{{ name }}"
 
   # Вернулся — тоже вслух, но только после озвученного «пропал»: алерт пропажи
   # сработал позже, чем хост погас. Короткий ребут без алерта — молча.
   - id: hosts_back_speak
-    alias: "Компы: снова в сети — голосом Алисы"
+    alias: "Компы: снова в сети — голосом"
     mode: queued
     triggers:
       - trigger: state
@@ -667,13 +664,10 @@ automation:
         data:
           title: "{{ text }}"
           message: "{{ now().strftime('%d.%m %H:%M') }}"
-      - if: "{{ power or is_state('input_boolean.quiet_mode', 'off') }}"
-        then:
-          - action: media_player.play_media
-            target:
-              entity_id:
-                - media_player.yandex_station_ff98f029d7407353fb617159
-                - media_player.yandex_station_lg0000000000001122190000a5c43d60
-            data:
-              media_content_type: text
-              media_content_id: "{{ text }}"
+      - action: script.dom_skazat
+        data:
+          text: "{{ text }}"
+          urgent: "{{ power }}"
+          room: auto
+          source: hosts
+          notify_title: "{{ text }}"

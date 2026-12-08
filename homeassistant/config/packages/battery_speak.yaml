@@ -66,6 +66,7 @@ automation:
           who: Малинка
           what: без сети
           level: "{{ trigger.to_state.state | float | round(0) | int }}"
+          urgent: true
 
 binary_sensor:
   # Заряжают — напряжение растёт: на включении зарядки сразу скачок на ~0,1 В,
@@ -92,6 +93,9 @@ script:
         description: Что сказать вместо «надо подзарядить» (тогда who — в именительном)
       level:
         description: Сколько процентов осталось
+      urgent:
+        description: Срочно (говорить и в тихий режим)
+        default: false
     variables:
       unit: >-
         {% set n = level | int %}
@@ -99,11 +103,10 @@ script:
            else 'процента' if n % 10 in [2, 3, 4] and n % 100 not in [12, 13, 14]
            else 'процентов' }}
     sequence:
-      - action: media_player.play_media
-        target:
-          entity_id:
-            - media_player.yandex_station_ff98f029d7407353fb617159
-            - media_player.yandex_station_lg0000000000001122190000a5c43d60
+      - action: script.dom_skazat
         data:
-          media_content_type: text
-          media_content_id: "{{ who }} {{ what | default('надо подзарядить') }}, осталось {{ level }} {{ unit }}."
+          text: "{{ who }} {{ what | default('надо подзарядить') }}, осталось {{ level }} {{ unit }}."
+          urgent: "{{ urgent | default(false) }}"
+          room: auto
+          source: battery
+          notify_title: "Батарея"
