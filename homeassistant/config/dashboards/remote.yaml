@@ -282,6 +282,14 @@ views:
           - input_button.zapustit_utrennii_stsenarii
 
       - type: entities
+        title: Лента Мары (статус дома)
+        entities:
+          - input_boolean.mara_strip_alerts
+          - sensor.dom_indikatsiia_lenty
+          - sensor.mara_strip_last
+          - input_button.mara_strip_auto
+
+      - type: entities
         title: Состояние bigpc
         entities:
           - binary_sensor.bigpc_online

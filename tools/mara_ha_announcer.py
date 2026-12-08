@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""MQTT-мост для голосовых объявлений Home Assistant через Мару (VoxCPM2).
+"""MQTT-мост для голосовых объявлений и тихой индикации на ленте Мары.
 
-Слушает топик ``ha/mara/say`` на брокере Mosquitto (``doctor``), публикует
-LWT/статус в ``own/mara_say/status`` и результат последнего объявления в
-``own/mara_say/last``, а живые фразы передаёт в ``~/mask/say.py``.
+Слушает ``ha/mara/say`` (VoxCPM2 через ``~/mask/say.py``) и ``ha/mara/strip``
+(тихие команды ``сектор`` / ``лента`` на ``mara-eyes`` 192.168.20.102:9997) на
+брокере Mosquitto (``doctor``), публикует статус в ``own/mara_say/*``.
 """
 import json
 import os
 from pathlib import Path
 import queue
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -24,8 +25,14 @@ RINGING_FILE = MASK_DIR / "ringing"
 ENV_FILE = Path.home() / ".config" / "mara-mqtt.env"
 
 TOPIC_CMD = "ha/mara/say"
+TOPIC_STRIP = "ha/mara/strip"
 TOPIC_STATUS = "own/mara_say/status"
 TOPIC_LAST = "own/mara_say/last"
+TOPIC_STRIP_LAST = "own/mara_say/strip_last"
+
+EYE_HOST = os.getenv("MARA_EYE", "192.168.20.102")
+EYE_PORT = int(os.getenv("MARA_EYE_PORT", "9997"))
+
 CLIENT_ID = "mara-ha-announcer"
 STALE_SEC = 120.0
 BUSY_WAIT_SEC = 25.0
@@ -86,6 +93,43 @@ def parse_payload(raw_bytes: bytes) -> dict:
     return {"text": raw}
 
 
+def clamp_int(v, lo: int, hi: int, default: int) -> int:
+    try:
+        val = int(round(float(v)))
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, val))
+
+
+def build_strip_command(item: dict):
+    mode = str(item.get("mode") or "sector").strip().lower()
+    if mode == "auto":
+        return mode, "лента авто\n"
+    if mode == "effect":
+        effect = str(item.get("effect") or "авто").strip().lower()
+        if effect not in ("авто", "выкл", "радуга", "костёр"):
+            effect = "авто"
+        if item.get("timer") is not None:
+            t = clamp_int(item.get("timer"), 0, 3600, 0)
+            if t > 0:
+                return mode, f"лента {effect} {t}\n"
+        return mode, f"лента {effect}\n"
+    if mode == "sector":
+        sector = str(item.get("sector") or "4").strip().lower()
+        if sector not in ("1", "2", "3", "4", "все"):
+            sector = "4"
+        rgb = item.get("rgb")
+        if isinstance(rgb, (list, tuple)) and len(rgb) == 3:
+            r = clamp_int(rgb[0], 0, 255, 16)
+            g = clamp_int(rgb[1], 0, 255, 110)
+            b = clamp_int(rgb[2], 0, 255, 125)
+        else:
+            r, g, b = 16, 110, 125
+        timer = clamp_int(item.get("timer"), 1, 300, 20)
+        return mode, f"сектор {sector} {r} {g} {b} {timer}\n"
+    return None, None
+
+
 def main() -> int:
     cfg = load_env(ENV_FILE)
     host = cfg.get("MQTT_HOST", "192.168.1.51")
@@ -121,6 +165,52 @@ def main() -> int:
             ensure_ascii=False,
         )
         client.publish(TOPIC_LAST, payload=payload, qos=1, retain=True)
+
+    def publish_strip_receipt(status: str, cmd: str, reason: str) -> None:
+        payload = json.dumps(
+            {
+                "ts": int(time.time()),
+                "status": status,
+                "cmd": cmd.strip(),
+                "reason": reason[:80],
+            },
+            ensure_ascii=False,
+        )
+        client.publish(TOPIC_STRIP_LAST, payload=payload, qos=1, retain=True)
+
+    def handle_strip_message(item: dict) -> None:
+        ts = item.get("ts")
+        if ts is not None:
+            try:
+                age = time.time() - float(ts)
+                if age > STALE_SEC:
+                    log(f"[strip] skipping stale message ({age:.1f}s old)")
+                    return
+            except (TypeError, ValueError):
+                pass
+        mode, cmd = build_strip_command(item)
+        if not cmd:
+            log(f"[strip] unsupported mode in payload: {item}")
+            return
+        reason = str(item.get("reason") or "ha")[:80]
+        dry_run = bool(item.get("dry_run", False))
+
+        if mode != "auto" and (_deadline_active(TALKING_FILE) or _deadline_active(RINGING_FILE)):
+            log(f"[strip-skip] mask busy, reason={reason}")
+            publish_strip_receipt("skipped_busy", cmd, reason)
+            return
+        if dry_run:
+            log(f"[strip dry-run] reason={reason} cmd={cmd.strip()}")
+            publish_strip_receipt("dry_run", cmd, reason)
+            return
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.sendto(cmd.encode("utf-8"), (EYE_HOST, EYE_PORT))
+            log(f"[strip] reason={reason} cmd={cmd.strip()}")
+            publish_strip_receipt("ok", cmd, reason)
+        except OSError as exc:
+            log(f"[strip] UDP send error: {exc}")
+            publish_strip_receipt("error", cmd, reason)
 
     def worker() -> None:
         while not stop_event.is_set():
@@ -173,9 +263,10 @@ def main() -> int:
     def on_connect(client_obj, userdata, flags, reason_code, properties=None) -> None:
         rc = getattr(reason_code, "value", reason_code)
         if rc == 0:
-            log(f"Connected to MQTT {host}:{port}, subscribing {TOPIC_CMD}")
+            log(f"Connected to MQTT {host}:{port}, subscribing {TOPIC_CMD}, {TOPIC_STRIP}")
             client_obj.publish(TOPIC_STATUS, payload="online", qos=1, retain=True)
             client_obj.subscribe(TOPIC_CMD, qos=1)
+            client_obj.subscribe(TOPIC_STRIP, qos=1)
         else:
             log(f"MQTT connect failed rc={rc}")
 
@@ -184,12 +275,17 @@ def main() -> int:
 
     def on_message(client_obj, userdata, msg) -> None:
         item = parse_payload(msg.payload)
+        if not item:
+            return
+        if msg.topic == TOPIC_STRIP:
+            handle_strip_message(item)
+            return
         if not item.get("text"):
             return
         try:
             work_q.put_nowait(item)
         except queue.Full:
-            log("Announcement queue full, dropping oldest/incoming message")
+            log("Announcement queue full, dropping incoming message")
 
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect

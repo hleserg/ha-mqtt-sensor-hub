@@ -1,0 +1,274 @@
+# =============================================================================
+#  Тихая визуальная индикация состояния дома на ленте Мары (mara-eyes ↔ MQTT)
+# =============================================================================
+#  При изменениях статуса дома (кроме VDS) или при входе в комнату с активным
+#  предупреждением HA шлёт команду в ha/mara/strip → Mac Mini ~/mask/ha_announcer.py
+#  → UDP 192.168.20.102:9997 («сектор 4 r g b <timer>» или «лента авто»).
+#  Нижняя часть ленты (сектор 4, LEDs 36..52) мягко подсвечивает статус и сама
+#  возвращается в обычный режим по таймеру, не мешая голосу и тихому режиму.
+# =============================================================================
+
+input_boolean:
+  mara_strip_alerts:
+    name: "Лента Мары — тихая индикация дома"
+    icon: mdi:led-strip-variant
+
+input_button:
+  mara_strip_auto:
+    name: "Лента Мары — вернуть авто"
+    icon: mdi:restore
+
+mqtt:
+  sensor:
+    - default_entity_id: sensor.mara_strip_last
+      unique_id: mara_strip_last
+      name: "Последний сигнал на ленту Мары"
+      state_topic: "own/mara_say/strip_last"
+      value_template: "{{ value_json.status | default('unknown') }}"
+      json_attributes_topic: "own/mara_say/strip_last"
+      icon: mdi:led-strip
+
+template:
+  - sensor:
+      - default_entity_id: sensor.dom_indikatsiia_lenty
+        unique_id: dom_indikatsiia_lenty
+        name: "Индикация дома (лента Мары)"
+        icon: mdi:led-strip-variant
+        state: >-
+          {% if is_state('binary_sensor.bigpc_online', 'off')
+                or is_state('binary_sensor.doctor_online', 'off')
+                or is_state('binary_sensor.betapi_ac_ok', 'off')
+                or (is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 80)
+                or (is_number(states('sensor.bigpc_gpu_temp')) and states('sensor.bigpc_gpu_temp') | float(0) >= 85)
+                or states('sensor.cooker_pmc_0526wifi_error') not in ['no_error', 'unknown', 'unavailable', ''] %}
+            alert
+          {% elif is_state('binary_sensor.neznakomets_v_komnate', 'on')
+                  or (is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 93)
+                  or (is_number(states('sensor.mac_mini_disk_used_pct')) and states('sensor.mac_mini_disk_used_pct') | float(0) >= 90)
+                  or (is_number(states('sensor.lisenok_zariad')) and states('sensor.lisenok_zariad') | float(100) < 15 and is_state('binary_sensor.lisenok_zariazhaetsia', 'off')) %}
+            warn
+          {% elif (is_number(states('sensor.cooker_pmc_0526wifi_time_to_end')) and states('sensor.cooker_pmc_0526wifi_time_to_end') | float(0) > 0)
+                  or is_state('switch.vannaia_vykliuchatel_l1', 'on') %}
+            info
+          {% else %}
+            ok
+          {% endif %}
+        attributes:
+          label: >-
+            {% if is_state('binary_sensor.bigpc_online', 'off') %}bigpc не в сети
+            {% elif is_state('binary_sensor.doctor_online', 'off') %}doctor не в сети
+            {% elif is_state('binary_sensor.betapi_ac_ok', 'off') %}BetaPi без сети
+            {% elif is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 80 %}перегрев doctor
+            {% elif is_number(states('sensor.bigpc_gpu_temp')) and states('sensor.bigpc_gpu_temp') | float(0) >= 85 %}перегрев GPU bigpc
+            {% elif states('sensor.cooker_pmc_0526wifi_error') not in ['no_error', 'unknown', 'unavailable', ''] %}ошибка мультиварки
+            {% elif is_state('binary_sensor.neznakomets_v_komnate', 'on') %}незнакомец в комнате
+            {% elif is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 93 %}диск bigpc почти полон
+            {% elif is_number(states('sensor.mac_mini_disk_used_pct')) and states('sensor.mac_mini_disk_used_pct') | float(0) >= 90 %}диск mac-mini почти полон
+            {% elif is_number(states('sensor.lisenok_zariad')) and states('sensor.lisenok_zariad') | float(100) < 15 and is_state('binary_sensor.lisenok_zariazhaetsia', 'off') %}садится Лисёнок
+            {% elif is_number(states('sensor.cooker_pmc_0526wifi_time_to_end')) and states('sensor.cooker_pmc_0526wifi_time_to_end') | float(0) > 0 %}готовит мультиварка
+            {% elif is_state('switch.vannaia_vykliuchatel_l1', 'on') %}работает вытяжка
+            {% else %}Норма{% endif %}
+          rgb: >-
+            {% if is_state('binary_sensor.bigpc_online', 'off')
+                  or is_state('binary_sensor.doctor_online', 'off')
+                  or is_state('binary_sensor.betapi_ac_ok', 'off')
+                  or (is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 80)
+                  or (is_number(states('sensor.bigpc_gpu_temp')) and states('sensor.bigpc_gpu_temp') | float(0) >= 85)
+                  or states('sensor.cooker_pmc_0526wifi_error') not in ['no_error', 'unknown', 'unavailable', ''] %}
+              {{ [150, 18, 12] }}
+            {% elif is_state('binary_sensor.neznakomets_v_komnate', 'on')
+                    or (is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 93)
+                    or (is_number(states('sensor.mac_mini_disk_used_pct')) and states('sensor.mac_mini_disk_used_pct') | float(0) >= 90)
+                    or (is_number(states('sensor.lisenok_zariad')) and states('sensor.lisenok_zariad') | float(100) < 15 and is_state('binary_sensor.lisenok_zariazhaetsia', 'off')) %}
+              {{ [145, 72, 8] }}
+            {% elif (is_number(states('sensor.cooker_pmc_0526wifi_time_to_end')) and states('sensor.cooker_pmc_0526wifi_time_to_end') | float(0) > 0)
+                    or is_state('switch.vannaia_vykliuchatel_l1', 'on') %}
+              {{ [16, 110, 125] }}
+            {% else %}
+              {{ [0, 0, 0] }}
+            {% endif %}
+          timer: >-
+            {% if is_state('binary_sensor.bigpc_online', 'off')
+                  or is_state('binary_sensor.doctor_online', 'off')
+                  or is_state('binary_sensor.betapi_ac_ok', 'off')
+                  or (is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 80)
+                  or (is_number(states('sensor.bigpc_gpu_temp')) and states('sensor.bigpc_gpu_temp') | float(0) >= 85)
+                  or states('sensor.cooker_pmc_0526wifi_error') not in ['no_error', 'unknown', 'unavailable', ''] %}
+              25
+            {% elif is_state('binary_sensor.neznakomets_v_komnate', 'on')
+                    or (is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 93)
+                    or (is_number(states('sensor.mac_mini_disk_used_pct')) and states('sensor.mac_mini_disk_used_pct') | float(0) >= 90)
+                    or (is_number(states('sensor.lisenok_zariad')) and states('sensor.lisenok_zariad') | float(100) < 15 and is_state('binary_sensor.lisenok_zariazhaetsia', 'off')) %}
+              20
+            {% elif (is_number(states('sensor.cooker_pmc_0526wifi_time_to_end')) and states('sensor.cooker_pmc_0526wifi_time_to_end') | float(0) > 0)
+                    or is_state('switch.vannaia_vykliuchatel_l1', 'on') %}
+              15
+            {% else %}
+              0
+            {% endif %}
+
+script:
+  mara_lenta_signal:
+    alias: "Лента Мары — тихий сигнал"
+    mode: queued
+    max: 5
+    fields:
+      mode:
+        description: Режим (sector | effect | auto)
+        default: sector
+      sector:
+        description: Сектор ленты (1..4 или все)
+        default: "4"
+      rgb:
+        description: Цвет [r, g, b]
+        default: [16, 110, 125]
+      timer:
+        description: Длительность в секундах
+        default: 20
+      effect:
+        description: Эффект для mode=effect (авто | выкл | радуга | костёр)
+        default: авто
+      reason:
+        description: Причина сигнала для журнала
+        default: ha
+      dry_run:
+        description: Пробный прогон через MQTT без отправки UDP
+        default: false
+      force:
+        description: Игнорировать присутствие и тихий режим
+        default: false
+    variables:
+      req_mode: "{{ mode | default('sector') }}"
+      is_force: "{{ force | default(false) | bool(false) }}"
+      is_dry: "{{ dry_run | default(false) | bool(false) }}"
+      in_room: >-
+        {{ is_state('binary_sensor.0xa4c138850d54de9f_presence', 'on')
+           or states('sensor.mara_who_present') not in ['никого', 'unknown', 'unavailable', ''] }}
+    sequence:
+      - condition: template
+        value_template: >-
+          {{ req_mode == 'auto'
+             or is_force
+             or (is_state('input_boolean.mara_strip_alerts', 'on')
+                 and is_state('binary_sensor.mara_announcer_online', 'on')
+                 and is_state('input_boolean.quiet_mode', 'off')
+                 and is_state('input_boolean.doma_pusto', 'off')
+                 and in_room) }}
+      - action: mqtt.publish
+        data:
+          topic: ha/mara/strip
+          qos: 1
+          retain: false
+          payload: >-
+            {{ {
+              'mode': req_mode,
+              'sector': (sector | default('4') | string),
+              'rgb': rgb | default([16, 110, 125]),
+              'timer': timer | default(20) | int(20),
+              'effect': effect | default('авто'),
+              'reason': reason | default('ha'),
+              'dry_run': is_dry,
+              'ts': now().timestamp() | int
+            } | to_json }}
+
+automation:
+  - id: mara_strip_on_status_change
+    alias: "Лента Мары: смена статуса дома"
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: sensor.dom_indikatsiia_lenty
+        not_from: ["unknown", "unavailable"]
+        not_to: ["unknown", "unavailable"]
+    actions:
+      - if: "{{ trigger.to_state.state == 'ok' }}"
+        then:
+          - if: "{{ is_state('input_boolean.mara_strip_alerts', 'on') and is_state('binary_sensor.mara_announcer_online', 'on') }}"
+            then:
+              - action: script.mara_lenta_signal
+                data:
+                  mode: auto
+                  reason: "норма"
+        else:
+          - action: script.mara_lenta_signal
+            data:
+              mode: sector
+              sector: "4"
+              rgb: "{{ state_attr('sensor.dom_indikatsiia_lenty', 'rgb') or [145, 72, 8] }}"
+              timer: "{{ state_attr('sensor.dom_indikatsiia_lenty', 'timer') or 20 }}"
+              reason: "{{ state_attr('sensor.dom_indikatsiia_lenty', 'label') or trigger.to_state.state }}"
+
+  - id: mara_strip_on_room_enter
+    alias: "Лента Мары: напомнить при входе в комнату"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.0xa4c138850d54de9f_presence
+        from: "off"
+        to: "on"
+      - trigger: state
+        entity_id: sensor.mara_who_present
+        from: "никого"
+        not_to: ["никого", "unknown", "unavailable"]
+    conditions:
+      - "{{ states('sensor.dom_indikatsiia_lenty') in ['alert', 'warn'] }}"
+    actions:
+      - action: script.mara_lenta_signal
+        data:
+          mode: sector
+          sector: "4"
+          rgb: "{{ state_attr('sensor.dom_indikatsiia_lenty', 'rgb') or [145, 72, 8] }}"
+          timer: "{{ state_attr('sensor.dom_indikatsiia_lenty', 'timer') or 20 }}"
+          reason: "{{ state_attr('sensor.dom_indikatsiia_lenty', 'label') or states('sensor.dom_indikatsiia_lenty') }}"
+
+  - id: mara_strip_periodic_remind
+    alias: "Лента Мары: повторное напоминание тревог раз в 5 мин"
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+    conditions:
+      - "{{ states('sensor.dom_indikatsiia_lenty') in ['alert', 'warn'] }}"
+      - condition: state
+        entity_id: input_boolean.mara_strip_alerts
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.quiet_mode
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.doma_pusto
+        state: "off"
+    actions:
+      - action: script.mara_lenta_signal
+        data:
+          mode: sector
+          sector: "4"
+          rgb: "{{ state_attr('sensor.dom_indikatsiia_lenty', 'rgb') or [145, 72, 8] }}"
+          timer: 18
+          reason: "{{ state_attr('sensor.dom_indikatsiia_lenty', 'label') or states('sensor.dom_indikatsiia_lenty') }}"
+
+  - id: mara_strip_reset_to_auto
+    alias: "Лента Мары: вернуть в авто"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_button.mara_strip_auto
+      - trigger: state
+        entity_id: input_boolean.mara_strip_alerts
+        from: "on"
+        to: "off"
+      - trigger: state
+        entity_id: input_boolean.quiet_mode
+        from: "off"
+        to: "on"
+    conditions:
+      - "{{ trigger.from_state is not none and trigger.to_state.state not in ['unknown', 'unavailable'] }}"
+      - condition: state
+        entity_id: binary_sensor.mara_announcer_online
+        state: "on"
+    actions:
+      - action: script.mara_lenta_signal
+        data:
+          mode: auto
+          force: true
+          reason: "сброс авто"
