@@ -1,0 +1,208 @@
+# =============================================================================
+#  Присутствие с пониманием «кто именно» (Person-aware Home)
+# =============================================================================
+#  Источник по лицам: BigPC :8771/cameras/who (mara-faces + mara-watch + Frigate).
+#  Если :8771 недоступен, сенсоры лиц становятся unavailable/off — лимиты bigpc
+#  мягко откатываются к обычному строгому режиму, а авто-отбой «Дома пусто»
+#  защищён проверкой Wi-Fi телефона Серёги, Zigbee-датчиков, quiet_mode и времени.
+# =============================================================================
+
+homeassistant:
+  customize:
+    sensor.mara_who_present:
+      friendly_name: "Кто в комнате (камеры)"
+    binary_sensor.serega_v_komnate:
+      friendly_name: "Серёга в комнате"
+      icon: mdi:account-tie
+    binary_sensor.vanya_v_komnate:
+      friendly_name: "Ваня в комнате"
+      icon: mdi:account-child
+    binary_sensor.natasha_v_komnate:
+      friendly_name: "Наташа в комнате"
+      icon: mdi:account
+    binary_sensor.neznakomets_v_komnate:
+      friendly_name: "Незнакомец в комнате"
+      icon: mdi:account-question
+
+input_boolean:
+  bigpc_limits_skip_boss:
+    name: "Лимиты bigpc: пауза для Серёги"
+    icon: mdi:account-tie-hat
+  doma_pusto_auto:
+    name: "Дома пусто: авто по камерам и датчикам"
+    icon: mdi:home-account
+  serega_wifi_doma:
+    name: "Телефон Серёги в домашней Wi-Fi"
+    icon: mdi:wifi-check
+
+rest:
+  - resource: http://192.168.1.10:8771/cameras/who
+    scan_interval: 15
+    timeout: 5
+    sensor:
+      - name: mara_who_present
+        unique_id: mara_who_present
+        icon: mdi:account-eye
+        json_attributes:
+          - cameras
+          - unknown_present
+        value_template: >-
+          {%- set p = value_json.get('present', []) | map(attribute='name') | unique | list %}
+          {%- if p %}{{ p | join(', ') }}
+          {%- elif value_json.get('unknown_present') %}незнакомец
+          {%- else %}никого{% endif %}
+    binary_sensor:
+      - name: serega_v_komnate
+        unique_id: presence_serega_room
+        device_class: occupancy
+        value_template: >-
+          {%- set names = value_json.get('present', []) | map(attribute='name') | list %}
+          {%- set rec = value_json.get('recent', []) | selectattr('age_s', 'le', 180) | map(attribute='name') | list %}
+          {{ ('Серёга' in names) or ('boss' in names) or ('Серёга' in rec) or ('boss' in rec) }}
+      - name: vanya_v_komnate
+        unique_id: presence_vanya_room
+        device_class: occupancy
+        value_template: >-
+          {%- set names = value_json.get('present', []) | map(attribute='name') | list %}
+          {%- set rec = value_json.get('recent', []) | selectattr('age_s', 'le', 180) | map(attribute='name') | list %}
+          {{ ('Ваня' in names) or ('Ваня' in rec) }}
+      - name: natasha_v_komnate
+        unique_id: presence_natasha_room
+        device_class: occupancy
+        value_template: >-
+          {%- set names = value_json.get('present', []) | map(attribute='name') | list %}
+          {%- set rec = value_json.get('recent', []) | selectattr('age_s', 'le', 180) | map(attribute='name') | list %}
+          {{ ('Наташа' in names) or ('Наташа' in rec) }}
+      - name: neznakomets_v_komnate
+        unique_id: presence_unknown_room
+        device_class: occupancy
+        value_template: >-
+          {%- set names = value_json.get('present', []) | map(attribute='name') | list %}
+          {{ bool(value_json.get('unknown_present')) or (names | select('match', '^guest-') | list | length > 0) }}
+
+template:
+  - binary_sensor:
+      - name: "Лимиты bigpc: пауза (Серёга)"
+        unique_id: bigpc_limits_paused_for_boss
+        default_entity_id: binary_sensor.bigpc_limits_paused_for_boss
+        icon: mdi:shield-account
+        state: >-
+          {{ is_state('input_boolean.bigpc_limits_skip_boss', 'on')
+             and is_state('binary_sensor.serega_v_komnate', 'on')
+             and is_state('binary_sensor.vanya_v_komnate', 'off') }}
+
+      - name: "Дом: присутствие (датчики и камеры)"
+        unique_id: dom_presence_any
+        default_entity_id: binary_sensor.dom_kto_to_est_datchiki
+        device_class: occupancy
+        state: >-
+          {{ is_state('binary_sensor.0xa4c138850d54de9f_presence', 'on')
+             or is_state('binary_sensor.0xa4c138d08ca6bc12_presence', 'on')
+             or is_state('binary_sensor.0xa4c138869ecdc59b_presence', 'on')
+             or is_state('binary_sensor.0xa4c138e91ed0ad14_occupancy', 'on')
+             or is_state('binary_sensor.serega_v_komnate', 'on')
+             or is_state('binary_sensor.vanya_v_komnate', 'on')
+             or is_state('binary_sensor.natasha_v_komnate', 'on')
+             or is_state('binary_sensor.neznakomets_v_komnate', 'on') }}
+
+  - sensor:
+      - name: "Кто дома"
+        unique_id: dom_who_home
+        default_entity_id: sensor.dom_kto_doma
+        icon: mdi:home-group
+        state: >-
+          {%- set ns = namespace(who=[]) %}
+          {%- if is_state('binary_sensor.serega_v_komnate', 'on') or is_state('input_boolean.serega_wifi_doma', 'on') %}
+            {%- set ns.who = ns.who + ['Серёга'] %}
+          {%- endif %}
+          {%- if is_state('binary_sensor.vanya_v_komnate', 'on') %}
+            {%- set ns.who = ns.who + ['Ваня'] %}
+          {%- endif %}
+          {%- if is_state('binary_sensor.natasha_v_komnate', 'on') %}
+            {%- set ns.who = ns.who + ['Наташа'] %}
+          {%- endif %}
+          {%- if is_state('binary_sensor.neznakomets_v_komnate', 'on') %}
+            {%- set ns.who = ns.who + ['незнакомец'] %}
+          {%- endif %}
+          {%- if ns.who %}{{ ns.who | join(', ') }}
+          {%- elif is_state('binary_sensor.dom_kto_to_est_datchiki', 'on') %}кто-то
+          {%- else %}никого{% endif %}
+
+automation:
+  - id: serega_wifi_doma_sync
+    alias: "Телефон Серёги в домашней Wi-Fi — синк"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: sensor.mobilnik_wi_fi_connection_2
+      - trigger: homeassistant
+        event: start
+    actions:
+      - if:
+          - condition: template
+            value_template: "{{ has_value('sensor.mobilnik_wi_fi_connection_2') }}"
+          - condition: state
+            entity_id: sensor.mobilnik_wi_fi_connection_2
+            state: !secret home_wifi_ssid
+        then:
+          - action: input_boolean.turn_on
+            target: { entity_id: input_boolean.serega_wifi_doma }
+        else:
+          - action: input_boolean.turn_off
+            target: { entity_id: input_boolean.serega_wifi_doma }
+
+  - id: doma_auto_arrive_by_face
+    alias: "Дома кто-то есть — по лицу на камере"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.serega_v_komnate
+          - binary_sensor.vanya_v_komnate
+          - binary_sensor.natasha_v_komnate
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.doma_pusto_auto
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.doma_pusto
+        state: "on"
+        for: "00:02:00"
+    actions:
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.doma_pusto }
+
+  - id: doma_auto_away
+    alias: "Дома пусто — авто при отсутствии 30 мин"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.dom_kto_to_est_datchiki
+        to: "off"
+        for: "00:30:00"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.doma_pusto_auto
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.doma_pusto
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.quiet_mode
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.serega_wifi_doma
+        state: "off"
+      - condition: time
+        after: "07:00:00"
+        before: "23:30:00"
+      - condition: state
+        entity_id: binary_sensor.bigpc_game
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.bigpc_youtube
+        state: "off"
+    actions:
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.doma_pusto }

@@ -121,6 +121,9 @@ automation:
       - condition: state
         entity_id: binary_sensor.bigpc_game
         state: "on"
+      - condition: state
+        entity_id: binary_sensor.bigpc_limits_paused_for_boss
+        state: "off"
     actions:
       - action: button.press
         target:

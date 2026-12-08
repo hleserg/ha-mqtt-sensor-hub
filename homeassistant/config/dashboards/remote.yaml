@@ -246,6 +246,20 @@ views:
           - input_button.quiet_mode_postpone_60
 
       - type: entities
+        title: Кто дома (камеры и датчики)
+        entities:
+          - sensor.dom_kto_doma
+          - sensor.mara_who_present
+          - binary_sensor.serega_v_komnate
+          - binary_sensor.vanya_v_komnate
+          - binary_sensor.natasha_v_komnate
+          - binary_sensor.neznakomets_v_komnate
+          - binary_sensor.bigpc_limits_paused_for_boss
+          - input_boolean.bigpc_limits_skip_boss
+          - input_boolean.doma_pusto
+          - input_boolean.doma_pusto_auto
+
+      - type: entities
         title: Состояние bigpc
         entities:
           - binary_sensor.bigpc_online

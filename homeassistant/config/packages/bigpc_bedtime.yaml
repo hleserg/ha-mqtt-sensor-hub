@@ -14,6 +14,10 @@ automation:
     triggers:
       - trigger: time_pattern
         minutes: "/1"
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.bigpc_limits_paused_for_boss
+        state: "off"
     actions:
       - variables:
           now_m: "{{ now().hour * 60 + now().minute }}"

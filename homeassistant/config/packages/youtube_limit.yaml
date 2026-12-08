@@ -109,6 +109,9 @@ automation:
       - condition: state
         entity_id: input_boolean.youtube_limit
         state: "on"
+      - condition: state
+        entity_id: binary_sensor.bigpc_limits_paused_for_boss
+        state: "off"
     actions:
       - if:
           - condition: state
@@ -223,6 +226,9 @@ automation:
       - condition: state
         entity_id: binary_sensor.bigpc_youtube
         state: "on"
+      - condition: state
+        entity_id: binary_sensor.bigpc_limits_paused_for_boss
+        state: "off"
       - condition: or
         conditions:
           - condition: state
