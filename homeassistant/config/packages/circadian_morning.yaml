@@ -132,6 +132,7 @@ script:
              and is_state('input_boolean.quiet_mode', 'off')
              and is_state('input_boolean.svetomuzyka', 'off')
              and is_state('input_boolean.doma_pusto', 'off')
+             and is_state('input_boolean.rezhim_kino', 'off')
              and not is_state('script.utrennii_stsenarii', 'on')
              and is_number(states('sensor.tsirkadnyi_kelvin'))
              and is_number(states('sensor.tsirkadnaia_iarkost')) }}
@@ -303,6 +304,9 @@ automation:
         state: "off"
       - condition: state
         entity_id: input_boolean.doma_pusto
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.rezhim_kino
         state: "off"
       - "{{ not is_state('script.utrennii_stsenarii', 'on') }}"
     actions:

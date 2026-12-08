@@ -1,0 +1,227 @@
+# =============================================================================
+#  Сценарий «Кино» — для просмотра в компании (Серёга + гости/Наташа, без Вани)
+# =============================================================================
+#  Автоматически включается, если на ТВ-приставке запущен фильм (VLC/Lampa/
+#  Кинопоиск и др. > 15 с), дома не тихо, а в комнате Серёга с кем-то ещё,
+#  но НЕ с Ваней (когда Серёга один — свет не трогает).
+#  Гасит верхнюю люстру и подсветку компа, оставляет торшер на 12% тёплого
+#  2200 K, запоминает предыдущий свет в сцену kino_before и возвращает его,
+#  когда телевизор выключен или приложение закрыто.
+# =============================================================================
+
+input_boolean:
+  rezhim_kino:
+    name: "Режим «Кино»"
+    icon: mdi:movie-open-outline
+    initial: false
+  kino_avto:
+    name: "Кино: авто при компании (без Вани)"
+    icon: mdi:account-multiple-check-outline
+
+template:
+  - binary_sensor:
+      - default_entity_id: binary_sensor.kino_kompaniia_podkhodit
+        unique_id: kino_kompaniia_podkhodit
+        name: "Компания для «Кино» (Серёга + не Ваня)"
+        device_class: occupancy
+        icon: mdi:sofa-outline
+        state: >-
+          {%- set who_raw = states('sensor.mara_who_present') -%}
+          {%- set ns = namespace(other=false) -%}
+          {%- if who_raw not in ['никого', 'unknown', 'unavailable', ''] -%}
+            {%- for part in who_raw.split(',') -%}
+              {%- set nm = part.strip() -%}
+              {%- if nm and nm not in ['Серёга', 'boss', 'Ваня', 'никого', 'unknown', 'unavailable'] -%}
+                {%- set ns.other = true -%}
+              {%- endif -%}
+            {%- endfor -%}
+          {%- endif -%}
+          {{ is_state('binary_sensor.serega_v_komnate', 'on')
+             and is_state('binary_sensor.vanya_v_komnate', 'off')
+             and (is_state('binary_sensor.natasha_v_komnate', 'on')
+                  or is_state('binary_sensor.neznakomets_v_komnate', 'on')
+                  or ns.other) }}
+
+script:
+  kino_vkliuchit:
+    alias: "Кино — включить"
+    mode: single
+    max_exceeded: silent
+    fields:
+      dry_run:
+        description: Пробный вызов без изменения света и состояния
+        default: false
+    variables:
+      is_dry: "{{ dry_run | default(false) | bool(false) }}"
+    sequence:
+      - condition: template
+        value_template: "{{ not is_dry }}"
+      - action: scene.create
+        data:
+          scene_id: kino_before
+          snapshot_entities:
+            - light.piratskaya_lyustra_1
+            - light.piratskaya_lyustra_2
+            - light.piratskaya_lyustra_3
+            - light.piratskaya_lyustra_4
+            - light.torsher
+            - light.malenkaia_lampochka
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.komnata_svet_vruchnuyu }
+      - action: light.turn_off
+        continue_on_error: true
+        target:
+          entity_id:
+            - light.piratskaia_liustra_gruppa
+            - light.malenkaia_lampochka
+        data:
+          transition: 3
+      - action: light.turn_off
+        continue_on_error: true
+        target: { entity_id: light.podsvetka_kompa }
+      - action: light.turn_on
+        continue_on_error: true
+        target: { entity_id: light.torsher }
+        data:
+          color_temp_kelvin: 2200
+          brightness_pct: 12
+          transition: 3
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.rezhim_kino }
+
+  kino_vykliuchit:
+    alias: "Кино — выключить"
+    mode: single
+    max_exceeded: silent
+    fields:
+      restore_lights:
+        description: Восстановить свет из снимка kino_before
+        default: true
+    variables:
+      do_restore: "{{ restore_lights | default(true) | bool(true) }}"
+    sequence:
+      - if: >-
+          {{ do_restore
+             and is_state('input_boolean.quiet_mode', 'off')
+             and is_state('input_boolean.doma_pusto', 'off') }}
+        then:
+          - action: scene.turn_on
+            continue_on_error: true
+            target: { entity_id: scene.kino_before }
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.komnata_svet_vruchnuyu }
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.rezhim_kino }
+
+automation:
+  - id: kino_avto_vkliuchenie
+    alias: "Кино: авто при просмотре в компании (без Вани)"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: media_player.tv_pristavka_mi_tv_stick_2
+        attribute: app_id
+        to:
+          - org.videolan.vlc
+          - top.rootu.lampa
+          - com.lampa.app
+          - com.mxtech.videoplayer.ad
+          - com.mxtech.videoplayer.pro
+          - ru.kinopoisk
+          - com.netflix.ninja
+          - com.amazon.avod
+        for: { seconds: 15 }
+      - trigger: state
+        entity_id: binary_sensor.kino_kompaniia_podkhodit
+        to: "on"
+        for: { seconds: 10 }
+    conditions:
+      - condition: state
+        entity_id: input_boolean.kino_avto
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.rezhim_kino
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.televizor
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.quiet_mode
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.svetomuzyka
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.doma_pusto
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.kino_kompaniia_podkhodit
+        state: "on"
+      - >-
+        {{ state_attr('media_player.tv_pristavka_mi_tv_stick_2', 'app_id') in
+           ['org.videolan.vlc', 'top.rootu.lampa', 'com.lampa.app',
+            'com.mxtech.videoplayer.ad', 'com.mxtech.videoplayer.pro',
+            'ru.kinopoisk', 'com.netflix.ninja', 'com.amazon.avod'] }}
+      - >-
+        {{ is_state('light.piratskaya_lyustra', 'on')
+           or is_state('sun.sun', 'below_horizon')
+           or (is_number(states('sensor.0xa4c138850d54de9f_illuminance'))
+               and states('sensor.0xa4c138850d54de9f_illuminance') | float(0) < 300) }}
+    actions:
+      - action: script.kino_vkliuchit
+
+  - id: kino_avto_vykliuchenie
+    alias: "Кино: авто-выход после ТВ или отбоя"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.televizor
+        to: "off"
+      - trigger: state
+        entity_id: input_boolean.quiet_mode
+        to: "on"
+      - trigger: state
+        entity_id: input_boolean.doma_pusto
+        to: "on"
+      - trigger: state
+        entity_id: media_player.tv_pristavka_mi_tv_stick_2
+        attribute: app_id
+        to:
+          - com.google.android.tvlauncher
+          - com.google.android.apps.tv.launcherx
+        for: { minutes: 2 }
+    conditions:
+      - condition: state
+        entity_id: input_boolean.rezhim_kino
+        state: "on"
+    actions:
+      - action: script.kino_vykliuchit
+        data:
+          restore_lights: >-
+            {{ is_state('input_boolean.quiet_mode', 'off')
+               and is_state('input_boolean.doma_pusto', 'off') }}
+
+  - id: kino_tumbler_sync
+    alias: "Кино: синхронизация ручного тумблера"
+    mode: single
+    max_exceeded: silent
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.rezhim_kino
+        from: "off"
+        to: "on"
+        id: "on"
+      - trigger: state
+        entity_id: input_boolean.rezhim_kino
+        from: "on"
+        to: "off"
+        id: "off"
+    conditions:
+      - "{{ not is_state('script.kino_vkliuchit', 'on')
+            and not is_state('script.kino_vykliuchit', 'on') }}"
+      - "{{ now() - (state_attr('script.kino_vkliuchit', 'last_triggered')
+            or as_datetime('1970-01-01T00:00:00+00:00')) > timedelta(seconds=5) }}"
+      - "{{ now() - (state_attr('script.kino_vykliuchit', 'last_triggered')
+            or as_datetime('1970-01-01T00:00:00+00:00')) > timedelta(seconds=5) }}"
+    actions:
+      - action: "script.kino_{{ 'vkliuchit' if trigger.id == 'on' else 'vykliuchit' }}"

@@ -104,6 +104,9 @@ automation:
       - "{{ not is_state('script.utrennii_stsenarii', 'on') }}"
       - "{{ now() - (state_attr('script.utrennii_stsenarii', 'last_triggered')
             or as_datetime('1970-01-01T00:00:00+00:00')) > timedelta(seconds=15) }}"
+      - "{{ not is_state('script.kino_vykliuchit', 'on') }}"
+      - "{{ now() - (state_attr('script.kino_vykliuchit', 'last_triggered')
+            or as_datetime('1970-01-01T00:00:00+00:00')) > timedelta(seconds=15) }}"
     actions:
       - action: input_boolean.turn_on
         target: { entity_id: input_boolean.komnata_svet_vruchnuyu }

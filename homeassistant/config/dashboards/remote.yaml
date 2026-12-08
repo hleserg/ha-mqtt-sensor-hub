@@ -290,6 +290,24 @@ views:
           - input_button.mara_strip_auto
 
       - type: entities
+        title: Кино
+        entities:
+          - input_boolean.rezhim_kino
+          - input_boolean.kino_avto
+          - binary_sensor.kino_kompaniia_podkhodit
+
+      - type: entities
+        title: Здоровье дома и батарейки
+        entities:
+          - sensor.dom_zdorove_svodka
+          - sensor.zigbee_batareiki_nizkie
+          - sensor.ha_db_size_mb
+          - input_number.zigbee_battery_warn_pct
+          - input_boolean.weekly_health_digest
+          - input_boolean.weekly_digest_voice
+          - input_button.run_health_digest_now
+
+      - type: entities
         title: Состояние bigpc
         entities:
           - binary_sensor.bigpc_online

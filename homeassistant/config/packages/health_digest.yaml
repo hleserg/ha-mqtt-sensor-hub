@@ -1,0 +1,389 @@
+# =============================================================================
+#  Мониторинг батареек Zigbee и еженедельная сводка «Здоровье дома»
+# =============================================================================
+#  1. sensor.zigbee_batareiki_nizkie автоматически находит все батарейные
+#     сенсоры Zigbee (кроме мобильников, лисёнка и списанной BetaPi) и следит
+#     за порогом input_number.zigbee_battery_warn_pct (по умолчанию 20 %).
+#  2. sensor.ha_db_size_mb + sensor.dom_zdorove_svodka собирают общую картину:
+#     батарейки Zigbee, диски doctor/bigpc/mac-mini, размер БД HA, бэкапы,
+#     Zigbee2MQTT, MQTT round-trip, ключевые серверы (без VDS) и диктор Мары.
+#  3. Каждое воскресенье в 11:00 (или по кнопке) script.dom_zdorove_otchet шлёт
+#     сводку в HA/на телефон и, если включено, озвучивает через script.dom_skazat.
+# =============================================================================
+
+homeassistant:
+  customize:
+    sensor.ha_db_size_mb:
+      friendly_name: "Размер БД HA"
+      icon: mdi:database-outline
+
+input_number:
+  zigbee_battery_warn_pct:
+    name: "Порог батареек Zigbee"
+    min: 5
+    max: 50
+    step: 5
+    initial: 20
+    unit_of_measurement: "%"
+    icon: mdi:battery-alert-variant-outline
+
+input_boolean:
+  weekly_health_digest:
+    name: "Еженедельная сводка здоровья дома"
+    icon: mdi:clipboard-pulse-outline
+  weekly_digest_voice:
+    name: "Озвучивать сводку голосом Мары"
+    icon: mdi:bullhorn-outline
+
+input_button:
+  run_health_digest_now:
+    name: "Сформировать сводку здоровья сейчас"
+    icon: mdi:file-chart-outline
+
+command_line:
+  - sensor:
+      name: ha_db_size_mb
+      unique_id: ha_db_size_mb
+      unit_of_measurement: "MB"
+      scan_interval: 3600
+      command: "stat -c%s /config/home-assistant_v2.db 2>/dev/null | awk '{printf \"%.0f\", $1/1048576}'"
+      value_template: "{{ value | int(0) }}"
+
+template:
+  - sensor:
+      - default_entity_id: sensor.zigbee_batareiki_nizkie
+        unique_id: zigbee_batareiki_nizkie
+        name: "Низкие батарейки Zigbee"
+        unit_of_measurement: "шт"
+        icon: mdi:battery-low
+        state: >-
+          {%- set skip = ['sensor.beta_mobile_battery_level', 'sensor.mobilnik_battery_level_2',
+                          'sensor.lisenok_zariad', 'sensor.betapi_battery_pct'] -%}
+          {%- set thr = states('input_number.zigbee_battery_warn_pct') | float(20) -%}
+          {%- set ns = namespace(low=0) -%}
+          {%- set all_sensors = states.sensor | map(attribute='entity_id') | list -%}
+          {%- for s in states.sensor if s.attributes.get('device_class') == 'battery'
+                                     and s.entity_id not in skip
+                                     and is_number(s.state) -%}
+            {%- if s.state | float <= thr -%}
+              {%- set ns.low = ns.low + 1 -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {%- for b in states.binary_sensor if b.entity_id.endswith('_battery_low') and b.state == 'on' -%}
+            {%- set base = 'sensor.' ~ b.entity_id.split('.', 1)[1][:-12] ~ '_battery' -%}
+            {%- if base not in all_sensors -%}
+              {%- set ns.low = ns.low + 1 -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.low }}
+        attributes:
+          low_list: >-
+            {%- set skip = ['sensor.beta_mobile_battery_level', 'sensor.mobilnik_battery_level_2',
+                            'sensor.lisenok_zariad', 'sensor.betapi_battery_pct'] -%}
+            {%- set thr = states('input_number.zigbee_battery_warn_pct') | float(20) -%}
+            {%- set ns = namespace(items=[]) -%}
+            {%- set all_sensors = states.sensor | map(attribute='entity_id') | list -%}
+            {%- for s in states.sensor if s.attributes.get('device_class') == 'battery'
+                                       and s.entity_id not in skip
+                                       and is_number(s.state) -%}
+              {%- if s.state | float <= thr -%}
+                {%- set nm = (s.name or s.entity_id) | replace(' Battery', '') -%}
+                {%- set ns.items = ns.items + [nm ~ ': ' ~ (s.state | float | round(0) | int) ~ '%'] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- for b in states.binary_sensor if b.entity_id.endswith('_battery_low') and b.state == 'on' -%}
+              {%- set base = 'sensor.' ~ b.entity_id.split('.', 1)[1][:-12] ~ '_battery' -%}
+              {%- if base not in all_sensors -%}
+                {%- set nm = (b.name or b.entity_id) | replace(' Battery low', '') | replace(' Battery', '') -%}
+                {%- set ns.items = ns.items + [nm ~ ': разряд'] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+          min_pct: >-
+            {%- set skip = ['sensor.beta_mobile_battery_level', 'sensor.mobilnik_battery_level_2',
+                            'sensor.lisenok_zariad', 'sensor.betapi_battery_pct'] -%}
+            {%- set vals = states.sensor
+                | selectattr('attributes.device_class', 'defined')
+                | selectattr('attributes.device_class', 'eq', 'battery')
+                | rejectattr('entity_id', 'in', skip)
+                | map(attribute='state')
+                | select('is_number')
+                | map('float')
+                | map('round', 0)
+                | map('int')
+                | list -%}
+            {{ vals | min if vals else none }}
+          min_device: >-
+            {%- set skip = ['sensor.beta_mobile_battery_level', 'sensor.mobilnik_battery_level_2',
+                            'sensor.lisenok_zariad', 'sensor.betapi_battery_pct'] -%}
+            {%- set ns = namespace(best=none, nm='') -%}
+            {%- for s in states.sensor if s.attributes.get('device_class') == 'battery'
+                                       and s.entity_id not in skip
+                                       and is_number(s.state) -%}
+              {%- set v = s.state | float -%}
+              {%- if ns.best is none or v < ns.best -%}
+                {%- set ns.best = v -%}
+                {%- set ns.nm = (s.name or s.entity_id) | replace(' Battery', '') -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.nm }}
+          total: >-
+            {%- set skip = ['sensor.beta_mobile_battery_level', 'sensor.mobilnik_battery_level_2',
+                            'sensor.lisenok_zariad', 'sensor.betapi_battery_pct'] -%}
+            {{ states.sensor
+                | selectattr('attributes.device_class', 'defined')
+                | selectattr('attributes.device_class', 'eq', 'battery')
+                | rejectattr('entity_id', 'in', skip)
+                | map(attribute='state')
+                | select('is_number')
+                | list
+                | count }}
+          summary: >-
+            {%- set skip = ['sensor.beta_mobile_battery_level', 'sensor.mobilnik_battery_level_2',
+                            'sensor.lisenok_zariad', 'sensor.betapi_battery_pct'] -%}
+            {%- set thr = states('input_number.zigbee_battery_warn_pct') | float(20) -%}
+            {%- set ns = namespace(items=[], best=none, nm='') -%}
+            {%- for s in states.sensor if s.attributes.get('device_class') == 'battery'
+                                       and s.entity_id not in skip
+                                       and is_number(s.state) -%}
+              {%- set v = s.state | float -%}
+              {%- set nm = (s.name or s.entity_id) | replace(' Battery', '') -%}
+              {%- if ns.best is none or v < ns.best -%}
+                {%- set ns.best = v -%}
+                {%- set ns.nm = nm -%}
+              {%- endif -%}
+              {%- if v <= thr -%}
+                {%- set ns.items = ns.items + [nm ~ ': ' ~ (v | round(0) | int) ~ '%'] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {%- if ns.items -%}
+              Садятся: {{ ns.items | join(', ') }}
+            {%- elif ns.best is not none -%}
+              Все в норме (мин. {{ ns.best | round(0) | int }}% — {{ ns.nm }})
+            {%- else -%}
+              Нет данных по батарейкам
+            {%- endif -%}
+
+      - default_entity_id: sensor.dom_zdorove_svodka
+        unique_id: dom_zdorove_svodka
+        name: "Здоровье дома"
+        icon: mdi:heart-pulse
+        state: >-
+          {%- set ns = namespace(issues=[]) -%}
+          {%- if is_number(states('sensor.zigbee_batareiki_nizkie')) and states('sensor.zigbee_batareiki_nizkie') | int(0) > 0 -%}
+            {%- set ns.issues = ns.issues + ['батарейки Zigbee'] -%}
+          {%- endif -%}
+          {%- if is_number(states('sensor.doctor_disk_used_percent')) and states('sensor.doctor_disk_used_percent') | float(0) >= 85 -%}
+            {%- set ns.issues = ns.issues + ['диск doctor (' ~ states('sensor.doctor_disk_used_percent') ~ '%)'] -%}
+          {%- endif -%}
+          {%- if is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 93 -%}
+            {%- set ns.issues = ns.issues + ['диск bigpc (' ~ states('sensor.bigpc_disk_used_pct') ~ '%)'] -%}
+          {%- endif -%}
+          {%- if is_number(states('sensor.mac_mini_disk_used_pct')) and states('sensor.mac_mini_disk_used_pct') | float(0) >= 90 -%}
+            {%- set ns.issues = ns.issues + ['диск mac-mini (' ~ states('sensor.mac_mini_disk_used_pct') ~ '%)'] -%}
+          {%- endif -%}
+          {%- if is_number(states('sensor.ha_db_size_mb')) and states('sensor.ha_db_size_mb') | int(0) >= 1000 -%}
+            {%- set ns.issues = ns.issues + ['БД HA (' ~ states('sensor.ha_db_size_mb') ~ ' МБ)'] -%}
+          {%- endif -%}
+          {%- if is_state('binary_sensor.backup_failing', 'on') or states('sensor.backup_last_result') != 'ok' -%}
+            {%- set ns.issues = ns.issues + ['бэкап'] -%}
+          {%- endif -%}
+          {%- if is_state('binary_sensor.zigbee2mqtt_bridge_connection_state', 'off') -%}
+            {%- set ns.issues = ns.issues + ['Zigbee2MQTT не в сети'] -%}
+          {%- endif -%}
+          {%- if is_state('binary_sensor.mqtt_round_trip_failing', 'on') -%}
+            {%- set ns.issues = ns.issues + ['ошибка MQTT'] -%}
+          {%- endif -%}
+          {%- if is_state('binary_sensor.bigpc_online', 'off') -%}
+            {%- set ns.issues = ns.issues + ['bigpc не в сети'] -%}
+          {%- endif -%}
+          {%- if is_state('binary_sensor.doctor_online', 'off') -%}
+            {%- set ns.issues = ns.issues + ['doctor не в сети'] -%}
+          {%- endif -%}
+          {%- if is_state('binary_sensor.mac_mini_online', 'off') -%}
+            {%- set ns.issues = ns.issues + ['mac-mini не в сети'] -%}
+          {%- endif -%}
+          {%- if is_state('binary_sensor.mara_say_ready', 'off') -%}
+            {%- set ns.issues = ns.issues + ['диктор Мары не готов'] -%}
+          {%- endif -%}
+          {{ 'Внимание (' ~ (ns.issues | count) ~ ')' if ns.issues else 'Норма' }}
+        attributes:
+          issues: >-
+            {%- set ns = namespace(issues=[]) -%}
+            {%- if is_number(states('sensor.zigbee_batareiki_nizkie')) and states('sensor.zigbee_batareiki_nizkie') | int(0) > 0 -%}
+              {%- set ns.issues = ns.issues + [state_attr('sensor.zigbee_batareiki_nizkie', 'summary') or 'низкие батарейки Zigbee'] -%}
+            {%- endif -%}
+            {%- if is_number(states('sensor.doctor_disk_used_percent')) and states('sensor.doctor_disk_used_percent') | float(0) >= 85 -%}
+              {%- set ns.issues = ns.issues + ['диск doctor занят на ' ~ states('sensor.doctor_disk_used_percent') ~ '%'] -%}
+            {%- endif -%}
+            {%- if is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 93 -%}
+              {%- set ns.issues = ns.issues + ['диск C: на bigpc занят на ' ~ states('sensor.bigpc_disk_used_pct') ~ '%'] -%}
+            {%- endif -%}
+            {%- if is_number(states('sensor.mac_mini_disk_used_pct')) and states('sensor.mac_mini_disk_used_pct') | float(0) >= 90 -%}
+              {%- set ns.issues = ns.issues + ['диск mac-mini занят на ' ~ states('sensor.mac_mini_disk_used_pct') ~ '%'] -%}
+            {%- endif -%}
+            {%- if is_number(states('sensor.ha_db_size_mb')) and states('sensor.ha_db_size_mb') | int(0) >= 1000 -%}
+              {%- set ns.issues = ns.issues + ['база HA выросла до ' ~ states('sensor.ha_db_size_mb') ~ ' МБ'] -%}
+            {%- endif -%}
+            {%- if is_state('binary_sensor.backup_failing', 'on') or states('sensor.backup_last_result') != 'ok' -%}
+              {%- set ns.issues = ns.issues + ['проблема с резервным копированием'] -%}
+            {%- endif -%}
+            {%- if is_state('binary_sensor.zigbee2mqtt_bridge_connection_state', 'off') -%}
+              {%- set ns.issues = ns.issues + ['Zigbee2MQTT не в сети'] -%}
+            {%- endif -%}
+            {%- if is_state('binary_sensor.mqtt_round_trip_failing', 'on') -%}
+              {%- set ns.issues = ns.issues + ['ошибка MQTT round-trip'] -%}
+            {%- endif -%}
+            {%- if is_state('binary_sensor.bigpc_online', 'off') -%}
+              {%- set ns.issues = ns.issues + ['bigpc не в сети'] -%}
+            {%- endif -%}
+            {%- if is_state('binary_sensor.doctor_online', 'off') -%}
+              {%- set ns.issues = ns.issues + ['doctor не в сети'] -%}
+            {%- endif -%}
+            {%- if is_state('binary_sensor.mac_mini_online', 'off') -%}
+              {%- set ns.issues = ns.issues + ['mac-mini не в сети'] -%}
+            {%- endif -%}
+            {%- if is_state('binary_sensor.mara_say_ready', 'off') -%}
+              {%- set ns.issues = ns.issues + ['диктор Мары не готов'] -%}
+            {%- endif -%}
+            {{ ns.issues }}
+          report: >-
+            {%- set bat = state_attr('sensor.zigbee_batareiki_nizkie', 'summary') or 'нет данных' -%}
+            {%- set tot = state_attr('sensor.zigbee_batareiki_nizkie', 'total') | default(0) -%}
+            {%- set doc_pct = states('sensor.doctor_disk_used_percent') -%}
+            {%- set doc_free = states('sensor.doctor_disk_free') -%}
+            {%- set big_pct = states('sensor.bigpc_disk_used_pct') -%}
+            {%- set big_free = states('sensor.bigpc_disk_free_gb') -%}
+            {%- set mac_pct = states('sensor.mac_mini_disk_used_pct') -%}
+            {%- set mac_free = states('sensor.mac_mini_disk_free_gb') -%}
+            {%- set db_mb = states('sensor.ha_db_size_mb') -%}
+            {%- set bkp_res = states('sensor.backup_last_result') -%}
+            {%- set bkp_h = (states('sensor.backup_age') | float(0) / 3600) | round(1) if is_number(states('sensor.backup_age')) else '?' -%}
+            {%- set z2m = 'в сети' if is_state('binary_sensor.zigbee2mqtt_bridge_connection_state', 'on') else 'оффлайн' -%}
+            {%- set mqtt_ok = 'ошибка' if is_state('binary_sensor.mqtt_round_trip_failing', 'on') else 'ок' -%}
+            {%- set mara_ok = 'готов' if is_state('binary_sensor.mara_say_ready', 'on') else 'оффлайн' -%}
+            {{ 'Батарейки Zigbee (' ~ tot ~ ' шт): ' ~ bat
+               ~ '\nДиски: doctor ' ~ doc_pct ~ '% (своб. ' ~ doc_free ~ ' ГБ), bigpc ' ~ big_pct ~ '% (своб. ' ~ big_free ~ ' ГБ), mac-mini ' ~ mac_pct ~ '% (своб. ' ~ mac_free ~ ' ГБ)'
+               ~ '\nБД HA: ' ~ db_mb ~ ' МБ | Бэкап: ' ~ bkp_res ~ ' (' ~ bkp_h ~ ' ч назад)'
+               ~ '\nZ2M: ' ~ z2m ~ ' | MQTT: ' ~ mqtt_ok ~ ' | Диктор Мары: ' ~ mara_ok }}
+          voice_text: >-
+            {%- set issues = state_attr('sensor.dom_zdorove_svodka', 'issues') | default([]) -%}
+            {%- set minp = state_attr('sensor.zigbee_batareiki_nizkie', 'min_pct') -%}
+            {%- if not issues -%}
+              Еженедельная сводка дома. Всё в норме: диски, бэкапы и зигби в порядке
+              {%- if minp is not none %}, минимальный заряд батареек {{ minp }} процентов{% endif %}.
+            {%- else -%}
+              Еженедельная сводка дома. Есть на что обратить внимание: {{ issues | join(', ') }}.
+            {%- endif -%}
+
+script:
+  dom_zdorove_otchet:
+    alias: "Сводка здоровья дома — отправить"
+    mode: single
+    max_exceeded: silent
+    fields:
+      dry_run:
+        description: Пробный прогон без push-уведомлений и звука
+        default: false
+    variables:
+      is_dry: "{{ dry_run | default(false) | bool(false) }}"
+      summary_state: "{{ states('sensor.dom_zdorove_svodka') }}"
+      report: "{{ state_attr('sensor.dom_zdorove_svodka', 'report') or summary_state }}"
+      voice_text: "{{ state_attr('sensor.dom_zdorove_svodka', 'voice_text') or ('Сводка дома: ' ~ summary_state) }}"
+    sequence:
+      - if: "{{ not is_dry }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: weekly_health_digest
+              title: "Здоровье дома: {{ summary_state }}"
+              message: "{{ report }}"
+          - action: notify.mobile_app_beta_mobile
+            continue_on_error: true
+            data:
+              title: "Здоровье дома: {{ summary_state }}"
+              message: "{{ report }}"
+      - if: "{{ is_state('input_boolean.weekly_digest_voice', 'on') }}"
+        then:
+          - action: script.dom_skazat
+            data:
+              text: "{{ voice_text | trim }}"
+              urgent: false
+              room: auto
+              source: health_digest
+              notify_title: "Здоровье дома"
+              dry_run: "{{ is_dry }}"
+
+automation:
+  - id: zigbee_battery_low_alert
+    alias: "Zigbee: низкий заряд батареек — уведомить"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.zigbee_batareiki_nizkie
+        above: 0
+        for: { minutes: 10 }
+      - trigger: time
+        at: "11:00:00"
+    conditions:
+      - condition: numeric_state
+        entity_id: sensor.zigbee_batareiki_nizkie
+        above: 0
+    variables:
+      summary: "{{ state_attr('sensor.zigbee_batareiki_nizkie', 'summary') or 'садятся батарейки Zigbee' }}"
+    actions:
+      - action: persistent_notification.create
+        data:
+          notification_id: zigbee_battery_low
+          title: "Батарейки Zigbee"
+          message: "{{ summary }}"
+      - action: notify.mobile_app_beta_mobile
+        continue_on_error: true
+        data:
+          title: "Батарейки Zigbee"
+          message: "{{ summary }}"
+      - action: script.dom_skazat
+        data:
+          text: "Напоминаю про датчики зигби. {{ summary }}."
+          urgent: false
+          room: auto
+          source: zigbee_battery
+          notify_title: "Батарейки Zigbee"
+
+  - id: zigbee_battery_low_clear
+    alias: "Zigbee: батарейки в норме — убрать уведомление"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.zigbee_batareiki_nizkie
+        below: 1
+    actions:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: zigbee_battery_low
+
+  - id: dom_ezhenedelnaia_svodka
+    alias: "Здоровье дома: еженедельная сводка по воскресеньям"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "11:00:00"
+    conditions:
+      - condition: time
+        weekday: [sun]
+      - condition: state
+        entity_id: input_boolean.weekly_health_digest
+        state: "on"
+    actions:
+      - action: script.dom_zdorove_otchet
+
+  - id: dom_svodka_knopka
+    alias: "Здоровье дома: сформировать по кнопке"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_button.run_health_digest_now
+    conditions:
+      - "{{ trigger.from_state is not none and trigger.to_state.state not in ['unknown', 'unavailable'] }}"
+    actions:
+      - action: script.dom_zdorove_otchet

@@ -38,12 +38,12 @@ template:
           {% if is_state('binary_sensor.bigpc_online', 'off')
                 or is_state('binary_sensor.doctor_online', 'off')
                 or is_state('binary_sensor.betapi_ac_ok', 'off')
-                or (is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 80)
+                or (is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 86)
                 or (is_number(states('sensor.bigpc_gpu_temp')) and states('sensor.bigpc_gpu_temp') | float(0) >= 85)
                 or states('sensor.cooker_pmc_0526wifi_error') not in ['no_error', 'unknown', 'unavailable', ''] %}
             alert
           {% elif is_state('binary_sensor.neznakomets_v_komnate', 'on')
-                  or (is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 93)
+                  or (is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 95)
                   or (is_number(states('sensor.mac_mini_disk_used_pct')) and states('sensor.mac_mini_disk_used_pct') | float(0) >= 90)
                   or (is_number(states('sensor.lisenok_zariad')) and states('sensor.lisenok_zariad') | float(100) < 15 and is_state('binary_sensor.lisenok_zariazhaetsia', 'off')) %}
             warn
@@ -58,11 +58,11 @@ template:
             {% if is_state('binary_sensor.bigpc_online', 'off') %}bigpc не в сети
             {% elif is_state('binary_sensor.doctor_online', 'off') %}doctor не в сети
             {% elif is_state('binary_sensor.betapi_ac_ok', 'off') %}BetaPi без сети
-            {% elif is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 80 %}перегрев doctor
+            {% elif is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 86 %}перегрев doctor
             {% elif is_number(states('sensor.bigpc_gpu_temp')) and states('sensor.bigpc_gpu_temp') | float(0) >= 85 %}перегрев GPU bigpc
             {% elif states('sensor.cooker_pmc_0526wifi_error') not in ['no_error', 'unknown', 'unavailable', ''] %}ошибка мультиварки
             {% elif is_state('binary_sensor.neznakomets_v_komnate', 'on') %}незнакомец в комнате
-            {% elif is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 93 %}диск bigpc почти полон
+            {% elif is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 95 %}диск bigpc почти полон
             {% elif is_number(states('sensor.mac_mini_disk_used_pct')) and states('sensor.mac_mini_disk_used_pct') | float(0) >= 90 %}диск mac-mini почти полон
             {% elif is_number(states('sensor.lisenok_zariad')) and states('sensor.lisenok_zariad') | float(100) < 15 and is_state('binary_sensor.lisenok_zariazhaetsia', 'off') %}садится Лисёнок
             {% elif is_number(states('sensor.cooker_pmc_0526wifi_time_to_end')) and states('sensor.cooker_pmc_0526wifi_time_to_end') | float(0) > 0 %}готовит мультиварка
@@ -72,12 +72,12 @@ template:
             {% if is_state('binary_sensor.bigpc_online', 'off')
                   or is_state('binary_sensor.doctor_online', 'off')
                   or is_state('binary_sensor.betapi_ac_ok', 'off')
-                  or (is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 80)
+                  or (is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 86)
                   or (is_number(states('sensor.bigpc_gpu_temp')) and states('sensor.bigpc_gpu_temp') | float(0) >= 85)
                   or states('sensor.cooker_pmc_0526wifi_error') not in ['no_error', 'unknown', 'unavailable', ''] %}
               {{ [150, 18, 12] }}
             {% elif is_state('binary_sensor.neznakomets_v_komnate', 'on')
-                    or (is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 93)
+                    or (is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 95)
                     or (is_number(states('sensor.mac_mini_disk_used_pct')) and states('sensor.mac_mini_disk_used_pct') | float(0) >= 90)
                     or (is_number(states('sensor.lisenok_zariad')) and states('sensor.lisenok_zariad') | float(100) < 15 and is_state('binary_sensor.lisenok_zariazhaetsia', 'off')) %}
               {{ [145, 72, 8] }}
@@ -91,12 +91,12 @@ template:
             {% if is_state('binary_sensor.bigpc_online', 'off')
                   or is_state('binary_sensor.doctor_online', 'off')
                   or is_state('binary_sensor.betapi_ac_ok', 'off')
-                  or (is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 80)
+                  or (is_number(states('sensor.doctor_cpu_temperature')) and states('sensor.doctor_cpu_temperature') | float(0) >= 86)
                   or (is_number(states('sensor.bigpc_gpu_temp')) and states('sensor.bigpc_gpu_temp') | float(0) >= 85)
                   or states('sensor.cooker_pmc_0526wifi_error') not in ['no_error', 'unknown', 'unavailable', ''] %}
               25
             {% elif is_state('binary_sensor.neznakomets_v_komnate', 'on')
-                    or (is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 93)
+                    or (is_number(states('sensor.bigpc_disk_used_pct')) and states('sensor.bigpc_disk_used_pct') | float(0) >= 95)
                     or (is_number(states('sensor.mac_mini_disk_used_pct')) and states('sensor.mac_mini_disk_used_pct') | float(0) >= 90)
                     or (is_number(states('sensor.lisenok_zariad')) and states('sensor.lisenok_zariad') | float(100) < 15 and is_state('binary_sensor.lisenok_zariazhaetsia', 'off')) %}
               20
@@ -272,3 +272,30 @@ automation:
           mode: auto
           force: true
           reason: "сброс авто"
+
+  - id: mara_strip_cooker_done
+    alias: "Лента Мары: мультиварка закончила готовить"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.cooker_pmc_0526wifi_time_to_end
+    conditions:
+      - "{{ trigger.from_state is not none and trigger.to_state is not none
+            and is_number(trigger.from_state.state) and is_number(trigger.to_state.state)
+            and (trigger.from_state.state | float(0)) > 0
+            and (trigger.to_state.state | float(1)) == 0 }}"
+    actions:
+      - action: script.mara_lenta_signal
+        data:
+          mode: sector
+          sector: "4"
+          rgb: [16, 130, 115]
+          timer: 20
+          reason: "мультиварка закончила"
+      - action: script.dom_skazat
+        data:
+          text: "Мультиварка закончила готовить."
+          urgent: false
+          room: auto
+          source: cooker
+          notify_title: "Мультиварка"
